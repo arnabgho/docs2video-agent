@@ -25,6 +25,7 @@ The mapping is a default; `DESIGN.md` is generated from it and is then editable 
 | **palette family** | deep navy + warm neutral + single accent | charcoal + off-white + one functional accent | warm grain (cream, terracotta, ink) | high-contrast, saturated, asymmetric    |
 | **display type** | a serif with confident weight (e.g. Tiempos, Söhne) | a geometric sans (e.g. Inter, IBM Plex) | a humanist serif or display (e.g. GT Sectra) | a kinetic sans (e.g. Söhne Breit, kinetic display) |
 | **body type** | sans humanist                           | sans geometric                          | serif body                              | sans tight                              |
+| **mono type** (v1.1, for code) | IBM Plex Mono                | JetBrains Mono                          | Berkeley Mono                           | Söhne Mono                              |
 | **ease set**  | `power3.out`, `power2.inOut`, `expo.out` | `power2.out`, `power2.inOut`, `sine.inOut` | `power2.out`, `back.out(1.2)`, `sine.inOut` | `power4.out`, `back.out(1.6)`, `elastic.out(1, 0.5)` |
 | **transitions** | `crossfade` heavy, `reveal-up` sparingly | `crossfade` only                       | `crossfade` + `reveal-up`               | `shader-wipe` + `reveal-up`             |
 | **pacing**    | 12–14s/scene                            | 13–15s/scene                            | 10–12s/scene                            | 10–11s/scene                            |
@@ -80,6 +81,56 @@ Within a 3–5 min video, vary the energy:
 - Close on a hold matching the opener's pace, with a fade-to-black exit
 
 Encode the rhythm in `STORYBOARD.md` so it's visible during review.
+
+## Code-walkthrough palette derivation (v1.1)
+
+For `kind: "code-walkthrough"` scenes, Prism.js syntax tokens are colored from the `DESIGN.md` palette via CSS custom properties.
+
+Required generated `:root` block at the top of `<head>`:
+
+```css
+:root {
+  --design-background: #...;  /* DESIGN.md palette.background */
+  --design-foreground: #...;  /* DESIGN.md palette.foreground */
+  --design-accent:     #...;  /* DESIGN.md palette.accent */
+  --design-muted:      #...;  /* DESIGN.md palette.muted */
+  --design-mono:       "JetBrains Mono", monospace;  /* DESIGN.md type.mono */
+}
+```
+
+Prism token → DESIGN.md mapping:
+
+| Prism token class    | maps to                                                |
+|----------------------|--------------------------------------------------------|
+| `.token.keyword`     | `var(--design-accent)`                                  |
+| `.token.string`      | `var(--design-muted)`                                   |
+| `.token.comment`     | `var(--design-foreground)` at `opacity: 0.6`            |
+| `.token.function`    | `var(--design-foreground)` `font-weight: 600`           |
+| `.token.number`      | `var(--design-accent)`                                  |
+| `.token.operator`    | `var(--design-foreground)` at `opacity: 0.7`            |
+| (everything else)    | `var(--design-foreground)`                              |
+
+Full integration in `references/code-walkthrough.md#palette-derivation`.
+
+## B-roll prompt prefixes (v1.1)
+
+When a scene has `accent_visual.kind === "broll"`, generate the prompt by prepending a tone-specific prefix to the scene's subject (derived from headline, ≤8 words).
+
+| tone           | prompt prefix                                                                        |
+|----------------|--------------------------------------------------------------------------------------|
+| `corporate`    | "cinematic establishing shot, [subject], slow dolly, soft natural lighting, neutral color grade" |
+| `tutorial`     | "macro detail shot, [subject], shallow depth of field, focused, clean lighting"      |
+| `storytelling` | "documentary-style moment, [subject], handheld feel, warm color"                     |
+| `hype`         | "high-energy [subject], dynamic motion, saturated colors, bold lighting"             |
+
+### Anti-patterns (NEVER in prompts)
+
+- **No people speaking** — Grok has no lip-sync; speaking shots look broken
+- **No readable text on objects** — text drifts and warps; looks AI-generated
+- **No branded logos** — copyright drift; can produce garbled brand marks
+- **No specific public figures** — identity drift, may violate policy
+
+Keep prompts under 200 characters. See `references/grok-imagine.md` for full strategy and the ≤2 cap.
 
 ## Per-template style notes
 

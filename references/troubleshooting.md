@@ -125,6 +125,111 @@ If a decorative element should never be audited:
   ffmpeg -i out/video.mp4 -c:v libx264 -crf 22 -preset slow out/video-share.mp4
   ```
 
+## Grok / xAI B-roll issues
+
+### `XAI_API_KEY not set` warning from setup, B-roll skipped on render
+
+B-roll is per-render optional. To enable, set:
+
+```bash
+export XAI_API_KEY=xai-...
+```
+
+Add to your shell rc (`~/.zshrc` / `~/.bashrc`) to persist. Re-run setup.sh to confirm.
+
+### `401 Unauthorized` or `403 Forbidden` from xAI
+
+- Verify the key is valid and not expired: `curl -H "Authorization: Bearer $XAI_API_KEY" https://api.x.ai/v1/api-key` (or check your xAI console).
+- If using a project-scoped key, confirm it has video-generation permission.
+
+### Grok generation returns `status: "failed"` or `"expired"`
+
+`expired` means the request was canceled before completion (typically a 30-min server-side timeout).
+
+`failed` includes an `error` object — check the `code`:
+
+| error code              | meaning + fix                                                                  |
+|-------------------------|--------------------------------------------------------------------------------|
+| `invalid_argument`      | Prompt violated moderation, duration out of range, or unsupported aspect ratio |
+| `permission_denied`     | Account lacks video-generation permission                                       |
+| `failed_precondition`   | Conflicting fields (e.g. `image` + `reference_images` both set)                 |
+| `internal_error`        | xAI side; retry once after 1 min                                                |
+
+The pipeline auto-demotes the scene to narrative on failure. See `pipeline.md#65-broll-resolver`.
+
+### Generation hangs at `status: "pending"` for >10 min per clip
+
+Per-clip timeout is 10 min in the broll-resolver. After that the clip is dropped. Common causes:
+
+- High xAI load — retry later
+- Prompt too long (>200 chars) — shorten
+- Unusual aspect ratio — stick to `"16:9"`
+
+### Network errors during dispatch or polling
+
+- Confirm internet connectivity: `curl -I https://api.x.ai`
+- If behind a proxy, set `HTTPS_PROXY` env var
+- DNS issues: try `nslookup api.x.ai`
+
+### Generated B-roll has visible text or logos
+
+That's a known limitation. xAI's video model is bad at readable text. **Re-prompt without nouns that imply text** — e.g., instead of "developer typing code on a laptop", use "fingers moving over a backlit keyboard, macro shot, shallow depth". The scene's on-canvas text layer handles the readable content.
+
+### B-roll asset shows wrong scene on render
+
+Cache key collision — the broll-resolver caches by `sha256(prompt + duration + aspect + resolution)`. If two scenes have the same parameters, they get the same clip.
+
+- Disambiguate prompts (add scene-specific subject words)
+- Or clear cache: `rm -rf assets/grok/.cache/`
+
+## Prism / code-walkthrough issues
+
+### Code renders but no syntax colors
+
+- Confirm Prism's language pack is loaded for that language: check `<script src=".../prism-LANG.min.js">` in `index.html`
+- Check the `<code>` element has `class="language-LANG"` (Prism reads class to know the language)
+- Open the preview in browser, inspect the element, confirm `.token.keyword` etc. are applied
+
+### Code renders with default Prism colors (not DESIGN.md palette)
+
+The CSS that maps Prism tokens to `--design-*` custom properties isn't loaded.
+
+- Confirm the generated `:root { --design-accent: ... }` block is at the top of `<head>`
+- Confirm the Prism overrides block (e.g., `.token.keyword { color: var(--design-accent); }`) is in the composition's `<style>`
+- The Prism default theme stylesheet may be overriding — ensure your overrides have `!important` for background or come later in cascade
+
+### `Prism is not defined` console error
+
+The Prism core script didn't load before composition scripts.
+
+- Load order: Prism core → language packs → composition scripts
+- Check CDN URL: `https://cdn.jsdelivr.net/npm/prismjs@1.29.0/components/prism-core.min.js`
+
+### Line-stagger reveal looks wrong (some lines flicker)
+
+`Prism.highlightAll()` mutates the DOM. If your line-wrapping pass runs before Prism, lines get re-tokenized and lose the wrappers.
+
+Fix the order: Prism first, then wrap, then animate. Document at `references/code-walkthrough.md#render-style-reveal`.
+
+### Highlight band misaligned with focus lines
+
+`.cw-highlight`'s `top` is computed as `(line_index - 1) * line_height_px`. If the code has variable line heights (e.g., word wrap), the math breaks.
+
+- Force single-line-per-line: `pre { white-space: pre; overflow-x: visible; }` (no wrap)
+- Or shorten lines (split at logical points)
+
+### Diff renders but `.diff-add` / `.diff-remove` classes don't appear
+
+The composition step didn't apply per-line classes. The reveal/highlight styles don't need them, but diff does:
+
+```js
+codeEl.querySelectorAll(".cw-line").forEach((line, i) => {
+  if (scene.code.focus_lines.includes(i + 1)) line.classList.add("diff-remove");
+});
+```
+
+Same on the "to" block with `focus_lines_to` → `diff-add`.
+
 ## Skill-level issues
 
 ### docs2video isn't being invoked when expected

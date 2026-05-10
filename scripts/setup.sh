@@ -74,5 +74,16 @@ else
   exit 1
 fi
 
+# --- Optional: XAI_API_KEY for B-roll generation ---------------------------
+# B-roll is rendered via xAI's Grok Imagine video API. It's per-render
+# optional — silent videos with no B-roll still render without this key.
+if [ -z "${XAI_API_KEY:-}" ]; then
+  warn "XAI_API_KEY not set — B-roll generation will be skipped on render."
+  warn "Set with: export XAI_API_KEY=xai-..."
+  warn "See references/grok-imagine.md for details."
+else
+  ok "XAI_API_KEY is set (B-roll generation enabled)"
+fi
+
 bold "Setup complete."
 echo "  Try:  npx hyperframes init my-test --example swiss-grid --non-interactive"

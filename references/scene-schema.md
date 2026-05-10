@@ -90,11 +90,14 @@ The machine-readable scene plan. Composition step reads this to author HTML.
     {
       "id": "scene-1",
       "section_id": "section-1",
+      "kind": "narrative" | "code-walkthrough",
       "duration_s": 12,
       "headline": "string",
       "body": "string",
       "transition": "shader-wipe-right" | "crossfade" | "reveal-up" | "none",
-      "accent_visual": null
+      "accent_visual": null,
+      "code": null,
+      "notes": null
     }
   ],
   "character_kit": null
@@ -104,16 +107,50 @@ The machine-readable scene plan. Composition step reads this to author HTML.
 Constraints:
 
 - `total_seconds` ≥ 180; aim 180–300; ceiling 600
-- `scenes[].duration_s` between 10 and 15 (inclusive)
+- `scenes[].duration_s` between 10 and 18 (narrative 10–15; code-walkthrough 12–18)
 - `scenes[].duration_s` summed should equal `total_seconds` within ±1
 - 18–25 scenes target; up to 40 for long docs
 - `template` must match one of the four supported in v1
+- Default scene `kind` is `"narrative"` (matches v1 behavior; missing field treated as narrative)
+- `kind: "code-walkthrough"` MUST have `code` populated
+- `kind: "narrative"` MUST have `code === null`
+- Code-walkthrough scenes capped at ≤4 per video (soft; tutorial-heavy docs may approach this)
 
-## `accent_visual` (v3 hook — always `null` in v1)
+### `code` (v1.1, populated when `kind === "code-walkthrough"`)
 
-When v3 ships, `accent_visual` becomes an object with one of two shapes.
+```json
+{
+  "language": "ts" | "js" | "py" | "bash" | "json" | "html" | "css" | "go" | "rust" | "sql" | "md",
+  "content": "string (raw code, preserves newlines)",
+  "render_style": "reveal" | "highlight" | "diff",
+  "focus_lines": null | [number, ...],
+  "focus_lines_to": null | [number, ...]
+}
+```
 
-### `broll`
+- `language` MUST be one of the supported set (each maps to a Prism language pack)
+- `content` is the raw source — preserves newlines, no leading whitespace stripping
+- `render_style` picked by the agent per content:
+  - `reveal` — 5–15 line blocks, fresh code (default if uncertain)
+  - `highlight` — 15–40 line blocks, referenced code; requires `focus_lines`
+  - `diff` — before/after pair; requires `focus_lines` (old) and `focus_lines_to` (new) and TWO code blocks (provide `content` as the "from" code, with the "to" code carried in a separate field — see `references/code-walkthrough.md#render-style-diff`)
+- `focus_lines` is an array of 1-indexed line numbers within `content`
+
+Full rendering detail in `references/code-walkthrough.md`.
+
+### `notes` (v1.1)
+
+Optional free-text notes recorded by pipeline steps for diagnostic purposes. Example: broll-resolver records failed Grok generations here.
+
+```json
+"notes": "broll generation failed: invalid_argument (prompt too long)"
+```
+
+## `accent_visual`
+
+Two shapes: `broll` (active in v1.1, AI-generated via Grok Imagine) and `narrator` (still deferred to v3). On v1.1 narrative renders, leave it `null`.
+
+### `broll` (active, ≤2 per video)
 
 ```json
 {
@@ -122,11 +159,22 @@ When v3 ships, `accent_visual` becomes an object with one of two shapes.
   "duration_s": 6,
   "aspect_ratio": "16:9",
   "resolution": "720p",
-  "asset_path": "./assets/grok/scene-3.mp4"
+  "asset_path": null | "./assets/grok/scene-3.mp4"
 }
 ```
 
-### `narrator`
+`asset_path` is `null` when the scene-plan is first written; the broll-resolver step (pipeline 6.5) populates it after downloading the generated clip. Composition step refuses to render a `broll` scene with `asset_path === null`.
+
+**Hard constraints — validated before render:**
+
+- Count of scenes with `accent_visual.kind === "broll"` MUST be ≤ 2
+- B-roll MUST NOT appear on the first scene (must establish brand on canvas type)
+- B-roll MUST NOT appear on the final scene (must land takeaway/CTA on text)
+- Strategic placement: prefer the highest-weight scene in the middle third + the pre-close scene (3rd from end)
+
+See `references/grok-imagine.md` for the API integration, prompt strategy, and ≤2-cap enforcement layers.
+
+### `narrator` (deferred — v3)
 
 ```json
 {
@@ -159,7 +207,7 @@ When `narrator` is used, the top-level `character_kit` must be populated:
 }
 ```
 
-v1 composition step must tolerate `accent_visual` being set on input but is free to ignore it — the field is forward-compat only.
+As of v1.1, the composition step renders `broll` scenes (per the layout in `references/composition.md#b-roll-layout`). Scenes with `accent_visual.kind === "narrator"` are still ignored — that path is v3.
 
 ## Reserved paths
 

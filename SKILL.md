@@ -4,9 +4,11 @@ description: |
   Turn a doc, URL, or PDF into a 3–5 minute (180s minimum) explainer video
   using HeyGen Hyperframes. Use when the user says "make a video from this
   doc / blog post / PDF / README", "explain this as a video", "turn <path>
-  into a video", or similar. Renders silent MP4 in v1 (narration v2, AI
-  visuals v3). Skip for short social clips (<3 min) or live-action edits.
-  Self-contained: bundles all the Hyperframes knowledge it needs in
+  into a video", or similar. Renders silent MP4 with optional Grok Imagine
+  B-roll (≤2 clips per video) and code walkthrough scenes for tutorial-tone
+  docs with code blocks. Narration (v2) and narrator-style talking head
+  (v3) still deferred. Skip for short social clips (<3 min) or live-action
+  edits. Self-contained: bundles all the Hyperframes knowledge it needs in
   `references/`.
 ---
 
@@ -38,7 +40,8 @@ Surface failures of any of these *before* generating HTML — they are tells tha
 - **`DESIGN.md` must exist** before any composition HTML is written. (See `references/pipeline.md#designmd-gate`.)
 - **`STORYBOARD.md` must exist** before composition; one paragraph per scene.
 - **Layout before animation**: write static CSS for each scene's hero frame first; only then add `gsap.from()` entrances. See `references/composition.md#layout-before-animation`.
-- **Pacing**: 10–15s per scene, total ≥180s. Target 180–300s. Ceiling ~600s for long docs.
+- **Pacing**: narrative 10–15s, code-walkthrough 12–18s. Total ≥180s. Target 180–300s. Ceiling ~600s for long docs.
+- **≤2 B-roll clips per video.** Never on first or final scene. See `references/grok-imagine.md`.
 - **No generic colors or fonts.** `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned. If you reach for them, you skipped the DESIGN.md gate.
 - **Deterministic only.** No `Math.random()`, `Date.now()`, no infinite repeats. Use seeded PRNG if needed.
 
@@ -51,11 +54,15 @@ Detailed in `references/pipeline.md`. High-level:
 3. **Outline** — extract title and 12–25 sections with key points. Schema: `references/scene-schema.md`. Output: `OUTLINE.json`.
 4. **Script** — 1–3 sentences per section, ~140 wpm pacing. Apply per-word emphasis rules from `references/style-guide.md` (brands, ALL CAPS, numbers, CTAs). Output: `SCRIPT.md`.
 5. **Storyboard** — one paragraph per scene (hero frame, entrance, transition). Output: `STORYBOARD.md`.
-6. **Scene plan** — section → 1–3 scenes (10–15s each). Target 18–25 scenes for a 3–5 min video, up to ~40 for long. Pick template per `references/pipeline.md#template-selection`. Output: `scene-plan.json`.
-7. **Scaffold the Hyperframes project** — `npx hyperframes init <slug> --example <template> --non-interactive`. See `references/cli.md`.
-8. **Build composition** — author `index.html` following `references/composition.md` and `references/gsap.md`. Apply `references/style-guide.md` guardrails.
-9. **Verify** — `npx hyperframes lint`, then `npx hyperframes inspect`. Both must pass. See checklist in `references/pipeline.md#verification`.
-10. **Render** — `npx hyperframes render --quality standard --output out/<slug>.mp4`. Confirm MP4 path and duration ≥180s.
+6. **Scene plan** — section → 1–3 scenes. Narrative 10–15s, code-walkthrough 12–18s. Target 18–25 scenes for a 3–5 min video, up to ~40 for long. May flag up to **2** scenes for B-roll (`accent_visual.kind === "broll"`, never first/last) and emit `kind: "code-walkthrough"` scenes when source has code blocks ≥5 lines (soft cap ≤4). Pick template per `references/pipeline.md#template-selection`. Output: `scene-plan.json`.
+7. **Broll-resolver (only if any B-roll scenes)** — validate the ≤2 cap and first/last constraint; check `XAI_API_KEY`; dispatch Grok Imagine generations concurrently; poll until done (5–15 min wall-clock); download MP4s to `assets/grok/<scene-id>.mp4`; patch scene-plan with local paths. See `references/grok-imagine.md`.
+8. **Scaffold the Hyperframes project** — `npx hyperframes init <slug> --example <template> --non-interactive`. See `references/cli.md`.
+9. **Build composition** — author `index.html` following `references/composition.md` and `references/gsap.md`. Apply `references/style-guide.md` guardrails. Three scene cases handled:
+   - **Narrative**: text + GSAP entrances (default)
+   - **Code-walkthrough**: Prism.js syntax-highlighted code, render style per content (`reveal` / `highlight` / `diff`), typography-led (no IDE chrome). See `references/code-walkthrough.md`.
+   - **B-roll**: full-frame video clip + darkening overlay + text on dark band. See `references/composition.md#b-roll-layout`.
+10. **Verify** — `npx hyperframes lint`, then `npx hyperframes inspect`. Both must pass. See checklist in `references/pipeline.md#verification`.
+11. **Render** — `npx hyperframes render --quality standard --output out/<slug>.mp4`. Confirm MP4 path and duration ≥180s.
 
 ## Output contract
 
@@ -67,6 +74,7 @@ Every successful run leaves these artifacts in the project directory, checked in
 - `STORYBOARD.md` — one paragraph per scene
 - `scene-plan.json` — machine-readable scene plan
 - `index.html` (+ optional `compositions/*.html`) — the Hyperframes composition
+- `assets/grok/scene-*.mp4` (only when B-roll is used) — generated Grok Imagine clips, gitignored
 - `out/<slug>.mp4` — the rendered video
 
 If any of these is missing on a "successful" run, the pipeline is broken.
@@ -74,7 +82,7 @@ If any of these is missing on a "successful" run, the pipeline is broken.
 ## Extension points (designed for, not built)
 
 - **Narration (v2):** Kokoro TTS over `SCRIPT.md`, Whisper word-level timestamps for caption sync, caption exit guarantee (`tl.set(group, {opacity:0, visibility:"hidden"}, group.end)`).
-- **AI visuals (v3):** `scene-plan.json` already declares an optional `accent_visual` field (see schema). Two modes: `broll` (atmospheric short Grok Imagine clips) and `narrator` (multi-angle talking head, ~6s clips stitched). Also `character_kit` for v3 narrator mode. v1 must tolerate `accent_visual` set but ignore it during composition. `assets/grok/` and `assets/characters/` paths are reserved.
+- **Narrator talking head (v3):** `scene-plan.json#character_kit` is the forward-compat hook. Multi-angle character (front, 3/4 L/R, profile) via Grok Imagine image-editing, then ~6s clips stitched. Needs identity-drift benchmark; lip-sync caveat (xAI has no audio conditioning).
 
 ## Edge cases
 
@@ -83,16 +91,22 @@ If any of these is missing on a "successful" run, the pipeline is broken.
 - **Paywalled or 404 URL**: fail loudly with the redirect URL or status code.
 - **Corrupt PDF / image-only PDF**: fail loudly. OCR is out of scope.
 - **DESIGN.md gate skipped** (caught by lint of color/font choices): regenerate `DESIGN.md` from doc tone and rerun composition.
+- **`XAI_API_KEY` missing but B-roll requested**: broll-resolver fails loudly before any API call. User can re-run after setting the key, or remove `accent_visual` entries from `scene-plan.json` to render without B-roll.
+- **Grok generation fails** for a B-roll scene: that scene auto-demotes to narrative (`accent_visual = null`, failure recorded in `scenes[].notes`). Render proceeds.
+- **Code block <5 lines**: don't emit a code-walkthrough scene; the snippet can appear inline within a narrative scene.
+- **Code block >40 lines**: split into multiple code-walkthrough scenes using `highlight` style.
 
 ## References (load on demand)
 
-- [`references/pipeline.md`](references/pipeline.md) — full pipeline detail, artifact gates, edge cases, verification checklist
-- [`references/scene-schema.md`](references/scene-schema.md) — JSON shapes for OUTLINE/SCRIPT/STORYBOARD/scene-plan
-- [`references/composition.md`](references/composition.md) — Hyperframes HTML rules, data attributes, layout-before-animation
+- [`references/pipeline.md`](references/pipeline.md) — full pipeline detail (now 11 steps), artifact gates, edge cases, verification checklist
+- [`references/scene-schema.md`](references/scene-schema.md) — JSON shapes for OUTLINE/SCRIPT/STORYBOARD/scene-plan including `kind`, `code`, `accent_visual` constraints
+- [`references/composition.md`](references/composition.md) — Hyperframes HTML rules, data attributes, layout-before-animation, B-roll layout
 - [`references/cli.md`](references/cli.md) — `init`, `lint`, `inspect`, `preview`, `render` commands docs2video uses
 - [`references/gsap.md`](references/gsap.md) — timing patterns for explainer pacing, animation guardrails
-- [`references/style-guide.md`](references/style-guide.md) — tone detection table, per-word emphasis, animation guardrails, non-negotiables
-- [`references/troubleshooting.md`](references/troubleshooting.md) — chrome-shell, FFmpeg, render errors
+- [`references/style-guide.md`](references/style-guide.md) — tone detection table, per-word emphasis, animation guardrails, B-roll prompts, Prism palette derivation, monospace per tone
+- [`references/grok-imagine.md`](references/grok-imagine.md) — xAI API integration, B-roll prompt strategy, ≤2 cap, polling, caching
+- [`references/code-walkthrough.md`](references/code-walkthrough.md) — Prism setup, the 3 render styles (`reveal` / `highlight` / `diff`), language detection
+- [`references/troubleshooting.md`](references/troubleshooting.md) — chrome-shell, FFmpeg, Grok / xAI, Prism, render errors
 
 ---
 

@@ -172,6 +172,108 @@ Implement transitions on the **next** scene's entrance, not the current scene's 
 - **No generic colors or fonts.** Pull palette and type from `DESIGN.md`. `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned.
 - **Layout before animation.** Hero-frame CSS first, then `gsap.from()`. Never the inverse.
 
+## B-roll layout (v1.1)
+
+For scenes with `accent_visual.kind === "broll"` and `asset_path` populated, the layout is **full-frame B-roll with a darkening overlay and text on the dark band**. Other layouts (lower-third PiP, side-by-side) are not implemented in v1.1.
+
+### Structure
+
+```html
+<div class="scene scene-broll" id="scene-7">
+  <video
+    id="el-broll-7"
+    class="broll-video"
+    data-start="0"
+    data-duration="12"
+    data-track-index="0"
+    src="assets/grok/scene-7.mp4"
+    muted playsinline
+  ></video>
+  <div class="broll-overlay" data-start="0" data-duration="12" data-track-index="1"></div>
+  <div class="scene-content" data-start="0" data-duration="12" data-track-index="2">
+    <h2 class="headline">Why we built this</h2>
+    <p class="body">Anthropic shipped 10 agent templates for finance.</p>
+  </div>
+</div>
+```
+
+### CSS
+
+```css
+.scene-broll {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.broll-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;        /* Grok clips are 720p; scale to fit 1920×1080 */
+  transform: scale(1.04);   /* slight scale to hide any edge artifacts */
+  z-index: 0;
+}
+.broll-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0) 55%,
+    rgba(0, 0, 0, 0.6) 100%
+  );
+  z-index: 1;
+}
+.scene-broll .scene-content {
+  position: relative;
+  z-index: 2;
+  /* Bottom-anchored content over the darkening band */
+  justify-content: flex-end;
+  padding-bottom: 100px;
+}
+.scene-broll .headline {
+  color: var(--design-background);   /* white-ish, even on light themes */
+}
+.scene-broll .body {
+  color: var(--design-background);
+  opacity: 0.85;
+}
+```
+
+### Timeline
+
+The B-roll video plays automatically — Hyperframes seeks the clip alongside the timeline. Apply entrance tweens to text only:
+
+```js
+tl.from(`#scene-7 .headline`, { y: 30, autoAlpha: 0, duration: 0.6, ease: "power3.out" }, 0.4);
+tl.from(`#scene-7 .body`,     { y: 20, autoAlpha: 0, duration: 0.5, ease: "power3.out" }, 0.7);
+```
+
+Do NOT animate the video element itself. Hyperframes handles its playback deterministically via timeline seek.
+
+### Rules
+
+- B-roll video MUST be `muted playsinline` (per `Non-negotiables` above)
+- Grok clips are 720p — `object-fit: cover` + `transform: scale(1.04)` hide any edge artifacts when scaled to 1920×1080
+- Text MUST sit on the dark band (bottom third) — readers can't reliably parse text over arbitrary B-roll
+- Use the `--design-background` for text color so the band → text contrast is maximized
+- B-roll scene `data-duration` MUST equal the video's actual duration (default 6s, but check the clip's `data-duration` or media metadata)
+
+Full B-roll integration (when it triggers, prompt strategy, ≤2 cap) in `references/grok-imagine.md`.
+
+## Code walkthrough scenes (v1.1)
+
+Stub here — full detail in `references/code-walkthrough.md`. Brief summary:
+
+- Scene `kind: "code-walkthrough"` renders code with [Prism.js](https://prismjs.com/) syntax highlighting
+- Typography-led, no IDE chrome (no window bar, no line numbers, no file tree)
+- Three render styles, picked per content: `reveal` (lines stagger in), `highlight` (sweep), `diff` (before/after crossfade)
+- Monospace font and Prism token colors derived from `DESIGN.md` via CSS custom properties
+- Layout: headline above, code block centered (`top: 35%`), one-line body below
+
+Read `references/code-walkthrough.md` before authoring any code-walkthrough scene.
+
 ## Captions (v2 stub)
 
 In v2, captions are added via word-level Whisper timestamps and require a caption exit guarantee: `tl.set(groupEl, { autoAlpha: 0, visibility: "hidden" }, group.end)` to prevent groups bleeding into later scenes. Not used in v1.

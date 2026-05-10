@@ -148,10 +148,60 @@ Default to `swiss-grid` if uncertain.
 
 - Number of scenes = sum over sections of `weight` (where weight ∈ {1,2,3} from `OUTLINE.json`)
 - Target duration band: 180–300s (3–5 min). Ceiling 600s.
-- Per-scene duration: 10–15s. Adjust scene count or duration to fit the target band.
+- Per-scene duration: narrative scenes 10–15s; code-walkthrough scenes 12–18s.
 - `scenes[].duration_s` sum must equal `total_seconds` ±1.
 
+### Code-walkthrough scenes (v1.1)
+
+The agent emits a `kind: "code-walkthrough"` scene when **all** of:
+
+- Source contains a code block of ≥5 lines
+- Tone is `tutorial` (default), OR the user explicitly asked for code walks
+- Scene budget allows (≤4 code-walkthrough scenes per video; soft cap)
+
+For each code-walkthrough scene, pick a `render_style`:
+
+- `reveal` for 5–15 line blocks (default, "fresh code being introduced")
+- `highlight` for 15–40 line blocks (referenced or assumed-familiar code; requires `focus_lines`)
+- `diff` for refactor pairs (before/after; narrow use case)
+
+If unsure, default to `reveal`. Full styles in `references/code-walkthrough.md`.
+
+### B-roll scenes (v1.1)
+
+The agent may flag up to **2** scenes with `accent_visual.kind === "broll"`. Constraints:
+
+- Strict cap: ≤2 per video. A third candidate is demoted to narrative.
+- Never the first or final scene.
+- Strategic placement: highest-weight scene in middle third + pre-close (3rd from end).
+
+For each B-roll scene, write a `prompt` per the per-tone prefix in `references/style-guide.md#b-roll-prompt-prefixes`. The broll-resolver step (6.5) generates the clip later.
+
 Schema in `references/scene-schema.md#scene-planjson`.
+
+## 6.5 Broll-resolver (NEW in v1.1)
+
+Only runs if any scene in `scene-plan.json` has `accent_visual.kind === "broll"`. Otherwise skip.
+
+1. **Validate the cap.** Count `scenes.filter(s => s.accent_visual?.kind === "broll")`. MUST be ≤ 2. MUST NOT include the first or last scene. Fail loudly if violated.
+2. **Check env.** `XAI_API_KEY` must be set. If not, fail loudly: "B-roll requested but XAI_API_KEY is unset. Set it and re-run, or remove accent_visual entries from scene-plan.json."
+3. **Check cache.** For each B-roll scene, compute `cache_key = sha256(prompt + duration_s + aspect_ratio + resolution)`. If `assets/grok/.cache/<key>.mp4` exists, copy it to `assets/grok/<scene-id>.mp4` and skip the API call.
+4. **Dispatch.** For each remaining scene, POST to `https://api.x.ai/v1/videos/generations` with `model: "grok-imagine-video"` and the scene's prompt/duration/aspect/resolution. Dispatch concurrently (≤2 since cap is 2).
+5. **Poll.** GET `https://api.x.ai/v1/videos/{request_id}` every 30s until `status: "done"`. Timeout per clip: 10 min. Total wall-clock budget: 15 min.
+6. **Download.** Save each MP4 to `assets/grok/<scene-id>.mp4`. URLs are temporary — download immediately.
+7. **Patch.** Update `scene-plan.json#scenes[].accent_visual.asset_path` for each resolved scene with the local path.
+
+**Failure modes:**
+
+| failure                              | branch                                                                              |
+|--------------------------------------|-------------------------------------------------------------------------------------|
+| `XAI_API_KEY` unset                  | Fail loudly before dispatching                                                       |
+| `status: "failed"` or `"expired"`    | Demote that scene to narrative (set `accent_visual = null`), continue with others   |
+| Network timeout                      | Fail and let the user retry                                                          |
+| 15-min wall-clock exceeded           | Fail with timeout                                                                    |
+| Download fails after `status: done`  | Retry download up to 3 times; then demote scene to narrative                         |
+
+Full integration detail in `references/grok-imagine.md`.
 
 ## 7. Scaffold
 
@@ -172,7 +222,11 @@ Author `index.html` (and optional `compositions/<id>.html` sub-comps) per `refer
 - DESIGN.md palette and type — no hard-coded generic colors/fonts
 - Per-word emphasis rules from `references/style-guide.md`
 
-The composition step **must** tolerate (and ignore) `accent_visual` on scenes if present — it is the v3 hook.
+The composition step renders three scene cases:
+
+- **Narrative scene** (`kind === "narrative"`, default): text + GSAP entrances per `references/composition.md`.
+- **B-roll scene** (`accent_visual.kind === "broll"` with `asset_path` populated): full-frame video clip with darkening overlay and text on the dark band. Layout in `references/composition.md#b-roll-layout`.
+- **Narrator scene** (`accent_visual.kind === "narrator"`): still ignored in v1.1 — that path is v3.
 
 ## 9. Verification
 
@@ -225,4 +279,14 @@ If `--strict` or `--strict-all` are appropriate, add them after lint passes clea
 | `inspect` reports overflow                  | Either fix the layout or mark intentional overflow per the upstream pattern                  |
 | Render duration <180s                       | Extend the weakest scene(s) up to 15s each; if still short, add another section from outline |
 | Render duration >600s                       | Shorten by dropping the lowest-weight scenes                                                  |
-| `accent_visual` set on input (v3)           | v1 ignores it. Don't fail.                                                                    |
+| `accent_visual.kind === "broll"` (v1.1)     | Resolve in step 6.5 via Grok Imagine. Cap ≤2. Never on first/last scene.                       |
+| `accent_visual.kind === "narrator"` (v3)    | v1.1 ignores it. Don't fail.                                                                   |
+| `XAI_API_KEY` unset but B-roll requested    | Fail loudly in step 6.5 before any API call                                                    |
+| Grok Imagine generation `failed`/`expired`  | Demote that scene to narrative; continue. Render proceeds without the failed B-roll.           |
+| B-roll on scene 1 or final scene            | Validation error in step 6.5. Move B-roll or remove.                                            |
+| More than 2 B-roll scenes in scene-plan     | Validation error in step 6.5. Demote the third+ to narrative before dispatching.               |
+| Code block <5 lines                          | Don't emit code-walkthrough scene; the snippet can appear inline within a narrative scene       |
+| Code block >40 lines                         | Split into multiple code-walkthrough scenes; use `highlight` style on each                       |
+| Unsupported code language                    | Ask the user to pick a supported language for that block, or skip the walkthrough               |
+| Code-walkthrough scene with `code === null`  | Validation error; populate `code` or change `kind` to `narrative`                                |
+| More than 4 code-walkthrough scenes           | Soft cap warning; agent reviews whether all are needed; tutorial-heavy docs may keep all          |
