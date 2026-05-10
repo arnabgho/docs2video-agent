@@ -1,0 +1,181 @@
+# composition
+
+Distilled from `heygen-com/hyperframes` upstream skills, scoped to what docs2video v1 needs (silent explainer using bundled templates, no captions/TTS/audio-reactive yet).
+
+## Foundation
+
+HTML is the source of truth. A composition is one HTML file with:
+
+1. `data-*` attributes for timing and layout
+2. A GSAP timeline registered on `window.__timelines`
+3. CSS for appearance
+
+Hyperframes seeks the timeline frame-by-frame and renders to MP4. It does **not** play back in real time during render.
+
+## File layout
+
+Standalone `index.html` (the root composition) puts the composition `div` directly in `<body>`:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="preload" as="font" href="fonts/display.woff2" crossorigin />
+  </head>
+  <body>
+    <div data-composition-id="main" data-width="1920" data-height="1080">
+      <!-- scenes go here -->
+    </div>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script src="timeline.js"></script>
+  </body>
+</html>
+```
+
+Sub-compositions (loaded via `data-composition-src`) wrap their content in a `<template>` element. **Do not wrap the root `index.html` in `<template>`** — that hides everything from the browser.
+
+```html
+<!-- compositions/intro.html — sub-composition -->
+<template id="intro-template">
+  <div data-composition-id="intro" data-width="1920" data-height="1080">
+    <!-- content -->
+    <style>
+      [data-composition-id="intro"] { /* scoped styles */ }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      // tweens...
+      window.__timelines["intro"] = tl;
+    </script>
+  </div>
+</template>
+```
+
+Mount in root: `<div data-composition-id="intro" data-composition-src="compositions/intro.html" data-start="0" data-duration="12" data-track-index="1"></div>`.
+
+## Data attributes
+
+### All clips
+
+| Attribute          | Required | Notes                                                                       |
+|--------------------|----------|-----------------------------------------------------------------------------|
+| `id`               | yes      | Unique identifier                                                           |
+| `data-start`       | yes      | Seconds, or a reference like `"el-1 + 2"` (start of `el-1` + 2s)            |
+| `data-duration`    | yes for div/img/composition; defaults to media length for video/audio | seconds |
+| `data-track-index` | yes      | Integer. Same-track clips cannot overlap in time. Does NOT affect z-order — use CSS `z-index` for layering. |
+| `data-media-start` | no       | Trim offset into source video/audio                                         |
+| `data-volume`      | no       | 0–1 (default 1) for audio                                                   |
+
+### Composition clips
+
+| Attribute               | Required | Notes                                          |
+|-------------------------|----------|------------------------------------------------|
+| `data-composition-id`   | yes      | Unique composition id                          |
+| `data-start`            | yes      | Root composition: `"0"`                        |
+| `data-duration`         | yes      | Takes precedence over GSAP timeline duration   |
+| `data-width`            | yes      | Pixel width (e.g. 1920)                        |
+| `data-height`           | yes      | Pixel height (e.g. 1080)                       |
+| `data-composition-src`  | no       | Relative path to external `<template>`-wrapped HTML |
+
+For docs2video v1 use 1920×1080 (16:9) unless the doc explicitly targets another aspect ratio.
+
+## Layout before animation
+
+The most important rule. Position every element at its **hero frame** — the moment when it's fully entered, correctly placed, not yet exiting — in static CSS. Then add motion that animates *into* that position with `gsap.from()`.
+
+If you instead position elements at their animated start state (offscreen, opacity 0, scale 0) and tween them to where you *think* they should land, you're guessing the final layout. Overlaps and misalignments are invisible until render.
+
+### Process
+
+1. **Identify the hero frame** per scene — the moment with the most simultaneously-visible elements
+2. **Write static CSS** for that frame. The container that holds scene content MUST fill the scene:
+   ```css
+   .scene-content {
+     width: 100%;
+     height: 100%;
+     padding: 120px 160px;       /* push content inward — do NOT use absolute top/left */
+     display: flex;
+     flex-direction: column;
+     gap: 24px;
+     box-sizing: border-box;
+   }
+   ```
+   Reserve `position: absolute` for decoratives (backgrounds, accent shapes) — never for content containers, because absolute content overflows when content is taller than the remaining space.
+3. **Add entrances with `gsap.from()`** — animate FROM offscreen/invisible TO the static CSS position. The CSS position is the ground truth; the tween describes the journey to get there.
+4. **Add exits with `gsap.to()`** — animate TO offscreen/invisible FROM the CSS position.
+
+### Example
+
+```css
+.scene-content {
+  width: 100%;
+  height: 100%;
+  padding: 120px 160px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 24px;
+  box-sizing: border-box;
+}
+.title    { font-size: 120px; }
+.subtitle { font-size: 42px; }
+```
+
+```js
+// Entrances — animate INTO position
+tl.from(".title",    { y: 60, autoAlpha: 0, duration: 0.6, ease: "power3.out" }, 0);
+tl.from(".subtitle", { y: 40, autoAlpha: 0, duration: 0.5, ease: "power3.out" }, 0.2);
+tl.from(".logo",     { scale: 0.8, autoAlpha: 0, duration: 0.4, ease: "power2.out" }, 0.3);
+
+// Exits — animate OUT from position
+tl.to(".title",      { y: -40, autoAlpha: 0, duration: 0.4, ease: "power2.in" }, 9);
+tl.to(".subtitle",   { y: -30, autoAlpha: 0, duration: 0.3, ease: "power2.in" }, 9.1);
+```
+
+### Wrong
+
+```css
+.scene-content {
+  position: absolute;       /* ✗ content container */
+  top: 200px; left: 160px;  /* ✗ guessed coordinates */
+  width: 1920px;            /* ✗ hardcoded composition size */
+}
+```
+
+## Timeline contract
+
+- Every timeline starts `paused: true`. Hyperframes drives playback by seeking.
+- Register on `window.__timelines["<composition-id>"]` — the key must equal the composition root's `data-composition-id`.
+- Hyperframes auto-nests sub-comp timelines — do NOT manually `.add()` them to the parent.
+- Duration is `data-duration`, not GSAP timeline length.
+- Never create empty tweens just to set duration.
+
+## Transitions
+
+docs2video v1 uses three transition families. Pick per scene (recorded in `STORYBOARD.md` and `scene-plan.json#scenes[].transition`):
+
+- **shader-wipe-right / shader-wipe-left** — sharp directional cuts; works for narrative pacing. Use sparingly (≤30% of scenes).
+- **crossfade** — soft blend; default safe choice.
+- **reveal-up / reveal-down** — content slides in from below/above; good for stat-emphasis scenes.
+
+Implement transitions on the **next** scene's entrance, not the current scene's exit (per the Hermes pattern: "always entrance animations, never exit animations except for the final scene"). The exception is the final scene which gets a fade-to-black exit.
+
+## Non-negotiables
+
+- **Deterministic.** No `Math.random()`, `Date.now()`, no infinite repeats (`repeat: -1`). Seeded PRNG if needed.
+- **GSAP visual properties only.** Animate `opacity`/`autoAlpha`, `x`/`y`, `scale`, `rotation`, `color`, `backgroundColor`, `borderRadius`, transforms. Do NOT animate `visibility` or `display`, do NOT call `video.play()` or `audio.play()`.
+- **Video tags must be `muted playsinline`.** Audio is always a separate `<audio>` element on its own track.
+- **No generic colors or fonts.** Pull palette and type from `DESIGN.md`. `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned.
+- **Layout before animation.** Hero-frame CSS first, then `gsap.from()`. Never the inverse.
+
+## Captions (v2 stub)
+
+In v2, captions are added via word-level Whisper timestamps and require a caption exit guarantee: `tl.set(groupEl, { autoAlpha: 0, visibility: "hidden" }, group.end)` to prevent groups bleeding into later scenes. Not used in v1.
+
+---
+
+*Distilled from heygen-com/hyperframes upstream skills (`hyperframes`, `gsap`) — Apache-2.0.*

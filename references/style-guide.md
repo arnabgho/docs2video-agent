@@ -1,0 +1,100 @@
+# style-guide
+
+The docs2video-specific style logic — what makes the output feel intentional rather than "generic AI motion graphics". Borrowed from the Nous Hermes hyperframes skill and adapted for the doc-to-video case.
+
+## Tone detection
+
+Pick exactly one tone label from the source doc before generating `DESIGN.md`. Signals:
+
+| tone           | signals                                                                            | examples                                 |
+|----------------|------------------------------------------------------------------------------------|------------------------------------------|
+| `corporate`    | formal voice, structured headings, citations, stats, B2B vocabulary                | enterprise blog posts, white papers      |
+| `tutorial`     | numbered steps, code blocks, "you'll learn", imperative voice, technical depth      | docs, walk-throughs, README tutorials    |
+| `storytelling` | first-person, narrative arc, scenarios, sensory detail, dialogue                    | retros, postmortems, founder essays      |
+| `hype`         | exclamation marks, short sentences, growth claims, "introducing", "the future of"  | launch posts, marketing announcements    |
+
+If signals split evenly across two, ask the user to choose between the top two before continuing. Do not auto-pick.
+
+## Tone → DESIGN.md mapping
+
+The mapping is a default; `DESIGN.md` is generated from it and is then editable by the user before composition.
+
+| field         | corporate                              | tutorial                                | storytelling                            | hype                                    |
+|---------------|----------------------------------------|-----------------------------------------|-----------------------------------------|-----------------------------------------|
+| **mood**      | calm, confident, considered             | clear, focused, methodical               | warm, intimate, reflective              | high-energy, decisive, ambitious        |
+| **palette family** | deep navy + warm neutral + single accent | charcoal + off-white + one functional accent | warm grain (cream, terracotta, ink) | high-contrast, saturated, asymmetric    |
+| **display type** | a serif with confident weight (e.g. Tiempos, Söhne) | a geometric sans (e.g. Inter, IBM Plex) | a humanist serif or display (e.g. GT Sectra) | a kinetic sans (e.g. Söhne Breit, kinetic display) |
+| **body type** | sans humanist                           | sans geometric                          | serif body                              | sans tight                              |
+| **ease set**  | `power3.out`, `power2.inOut`, `expo.out` | `power2.out`, `power2.inOut`, `sine.inOut` | `power2.out`, `back.out(1.2)`, `sine.inOut` | `power4.out`, `back.out(1.6)`, `elastic.out(1, 0.5)` |
+| **transitions** | `crossfade` heavy, `reveal-up` sparingly | `crossfade` only                       | `crossfade` + `reveal-up`               | `shader-wipe` + `reveal-up`             |
+| **pacing**    | 12–14s/scene                            | 13–15s/scene                            | 10–12s/scene                            | 10–11s/scene                            |
+| **default template** | `swiss-grid`                      | `vignelli`                              | `swiss-grid`                            | `kinetic-type`                          |
+
+If the doc contains data-heavy sections (3+ stats, charts, comparison tables), override **default template** to `nyt-graph` regardless of tone.
+
+## Per-word emphasis
+
+Parse the inline tags in `SCRIPT.md` and apply the styles during composition.
+
+| tag       | rule                                                                                  |
+|-----------|---------------------------------------------------------------------------------------|
+| `<brand>` | accent color from DESIGN.md, +10% font size, no other treatment                       |
+| `<num>`   | bold weight, accent color, slight letter-spacing tightening (`-0.01em`)               |
+| `<cap>`   | scale to 1.15× the surrounding text, accent color, +30 letter-spacing                  |
+| `<cta>`   | inline padded box with accent background, foreground text from DESIGN.md `background` |
+
+These styles compound with the scene's base type style. They do NOT trigger separate animations — they're visual emphasis only.
+
+## Animation guardrails (cross-link to gsap.md)
+
+Surface here as non-negotiable; full detail in `references/gsap.md#animation-guardrails`:
+
+1. **First tween offset 0.1–0.3s** — never start an entrance at t=0
+2. **≥3 different eases per scene**
+3. **No repeated entrance pattern within a scene** — vary fade-up / scale-from / mask-reveal
+4. **Cap any in/out duration at 0.7s**
+5. **No more than 4 simultaneous entrances**
+6. **Use stagger over individual delays** for groups
+
+## Banned defaults
+
+If you reach for any of these, the DESIGN.md gate was skipped — regenerate it before continuing.
+
+| banned                         | why                                                  | what to use instead                          |
+|--------------------------------|------------------------------------------------------|----------------------------------------------|
+| `#333` / `#333333`             | the "I have not decided" gray                        | `DESIGN.md#palette.foreground`               |
+| `#3b82f6` (Tailwind blue-500)  | every demo-grade ML product                          | `DESIGN.md#palette.accent`                   |
+| `#ffffff` as page background   | (only if not from DESIGN)                            | `DESIGN.md#palette.background`               |
+| `Roboto`                       | Material Design tell                                 | `DESIGN.md#type.display` / `body`            |
+| `Arial`, `Helvetica`           | unbranded                                             | `DESIGN.md#type.*`                           |
+| `Inter` (unless DESIGN names it) | overused default for "tasteful sans"               | `DESIGN.md#type.*`                           |
+
+## Scene composition rhythm
+
+Within a 3–5 min video, vary the energy:
+
+- Open with a "hold" — slower entrance, longer hero-frame dwell, no transition in
+- 3–5 punchy stat / fact scenes in the middle
+- A "slow" mid-point that lets viewers breathe (12–15s, single idea, generous whitespace)
+- 1–2 "tight" sequences before the close (rapid 10s scenes with shader transitions)
+- Close on a hold matching the opener's pace, with a fade-to-black exit
+
+Encode the rhythm in `STORYBOARD.md` so it's visible during review.
+
+## Per-template style notes
+
+### swiss-grid
+
+Strong horizontal/vertical grid lines, generous whitespace, type as primary content. Body text reads left, stats anchor right. Subtle accent color use — apply accent to numbers and CTAs only.
+
+### vignelli
+
+Bold display type at scene-dominant scale, minimal supporting elements. Three colors max per scene. Type does the heavy lifting; motion is restrained — fade-up only.
+
+### nyt-graph
+
+Data-led. Each scene supports a single chart or stat. Labels above, sources below, foreground value centered. Use mask-reveal for chart bars, scale-from for stats.
+
+### kinetic-type
+
+Type as motion. Words break into lines, lines stagger in, accent words break the baseline. High contrast, high energy. Pair with `shader-wipe` transitions.
