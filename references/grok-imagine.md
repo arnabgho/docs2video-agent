@@ -1,6 +1,10 @@
 # grok-imagine
 
-AI-generated B-roll via xAI's Grok Imagine video API. Used by the broll-resolver pipeline step (step 6.5 in `pipeline.md`) to produce at most 2 atmospheric clips per video.
+AI-generated visuals via xAI's Grok Imagine APIs. Three uses in docs2video:
+
+- **B-roll** (v1.1) — atmospheric clips, ≤2 per video, via text-to-video. See "B-roll" sections below.
+- **Narrator bubble clips** (v1.2) — synthesized host speaking the script in 6s chunks, via image-to-video. See "Image-to-video (narrator bubble)" section.
+- **Character-kit angle variants** (v1.2) — generated from the seed character, via image-editing. See "Image-editing (character kit)" section.
 
 ## API summary
 
@@ -145,9 +149,113 @@ For v1.1: assume budget is fine since clip count is hard-capped at 2.
 |----------------------|-----------------------------|------------------------------------------------|
 | `XAI_API_KEY`        | yes (when broll is requested) | `setup.sh` warns if unset                      |
 
+## Image-to-video (narrator bubble — v1.2)
+
+Same `/v1/videos/generations` endpoint, same model (`grok-imagine-video`), but with the `image` field populated to switch the model into image-to-video mode.
+
+```bash
+curl -X POST https://api.x.ai/v1/videos/generations \
+  -H "Authorization: Bearer $XAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "grok-imagine-video",
+    "prompt": "<narrator bubble prompt with embedded script chunk>",
+    "image": "data:image/png;base64,...",
+    "duration": 6,
+    "aspect_ratio": "16:9",
+    "resolution": "720p"
+  }'
+```
+
+### `image` field
+
+The character angle PNG (from `assets/characters/host-{angle}.png`), supplied as either a public URL or a base64 data URI (`data:image/png;base64,...`). The model uses this as the visual anchor and produces a 6-second video starting from this still.
+
+Cannot combine `image` and `reference_images` — pick one. For narrator clips, always use `image` (anchors more strongly on identity than `reference_images` would).
+
+### Prompt template
+
+```
+The same person from the source image, framed head and shoulders, speaking
+naturally with measured cadence and professional delivery. Subtle head movement,
+natural blink, lips moving in sync with: "<script_chunk>"
+
+Static camera, soft studio lighting matching the source, neutral solid background
+unchanged from source. No text on screen. No props. No other people.
+```
+
+Substitute `<script_chunk>` verbatim. Keep the full prompt under 500 chars; the typical bubble prompt lands at ~400 chars.
+
+### Output
+
+- MP4 with embedded audio matching the spoken line (prompt-driven approximate lipsync, per user-confirmed behavior; xAI's public docs don't currently document the audio channel)
+- 720p, 6 seconds, 16:9
+- Audio cadence: model decides; "measured cadence" hint gives a steady delivery
+
+### Concurrency for narrator clips
+
+8 concurrent (vs B-roll's 2). A 3-min video needs ~40 clips; dispatched 8 at a time = 5 waves × ~10 min = ~50 min wall-clock for narrator generation.
+
+Per-clip cache key: `sha256(prompt + image_hash + duration + aspect + resolution)`. Identical re-runs reuse cached MP4s.
+
+## Image-editing (character kit — v1.2)
+
+For generating angle variants of the seed character, used by step 6.6 (character-kit generation).
+
+```bash
+curl -X POST https://api.x.ai/v1/images/edits \
+  -H "Authorization: Bearer $XAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "grok-imagine-image-quality",
+    "prompt": "the same person from a three-quarter left view, identical facial features, same hair, same age, same outfit, same background, same lighting",
+    "image": { "url": "data:image/png;base64,...", "type": "image_url" }
+  }'
+```
+
+### Identity-preserving prompts
+
+The single most important word: **"identical"** repeated. Identity-preservation isn't documented as a feature of the image-editing model; the "identical X, identical Y" pattern is empirically the strongest hint.
+
+Standard angle prompts (used by step 6.6):
+
+- `three-quarter-left`: "the same person from a three-quarter left view, identical facial features, same hair, same age, same outfit, same background, same lighting"
+- `three-quarter-right`: (mirror)
+- `profile-left`: "the same person from a left profile view, ..." (same suffix)
+- `profile-right`: "the same person from a right profile view, ..." (same suffix)
+
+For the regeneration loop (when identity-benchmark fails): append "exact same identity, photograph of the same person from a different angle, identical bone structure, identical hairline".
+
+### Output
+
+PNG, same resolution as input (1024×1024 in our case).
+
+### Concurrency for character-kit
+
+4 concurrent (only 4 calls total — one per non-front angle; front uses the seed verbatim).
+
+Cache key for the kit: `sha256(seed_prompt + tone)`. Identical reruns reuse the kit.
+
+## Seed image generation (character kit — v1.2)
+
+For the seed character itself (used by step 6.6 before the angle edits).
+
+```bash
+curl -X POST https://api.x.ai/v1/images/generations \
+  -H "Authorization: Bearer $XAI_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "grok-imagine-image-quality",
+    "prompt": "professional in their 30s, neutral solid backdrop, soft studio lighting, head-and-shoulders framing, business-casual attire, photorealistic, sharp focus, looking directly at camera, natural smile, no text or logos visible, no other people, no props",
+    "size": "1024x1024"
+  }'
+```
+
+Tone-specific seed prefixes live in `references/style-guide.md#narrator-seed-prompts`.
+
 ## Troubleshooting
 
-See `troubleshooting.md#grok--xai-issues` for common failure modes and fixes.
+See `troubleshooting.md#grok--xai-issues` (B-roll) and `troubleshooting.md#narrator-bubble-issues` (image-to-video, image-editing, identity drift).
 
 ---
 

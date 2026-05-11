@@ -203,6 +203,67 @@ Only runs if any scene in `scene-plan.json` has `accent_visual.kind === "broll"`
 
 Full integration detail in `references/grok-imagine.md`.
 
+## 6.6 Character-kit (NEW in v1.2 — narrator bubble only)
+
+Only runs if `scene-plan.json#narrator_bubble` is populated. Skip otherwise.
+
+1. **Check env.** `XAI_API_KEY` must be set. Fail loudly if not: "Narrator bubble requested but XAI_API_KEY is not set."
+2. **Check cache.** `cache_key = sha256(seed_prompt + tone)`. If `assets/characters/.cache/<key>/` exists with all 5 PNGs, copy them to `assets/characters/host-*.png` and skip generation.
+3. **Generate seed image** via xAI image generation. Prompt: per-tone prefix from `references/style-guide.md#narrator-seed-prompts` + universal suffix ("photorealistic, sharp focus, looking directly at camera, natural smile, no text or logos visible, no other people, no props"). Output 1024×1024. Save to `assets/characters/host-seed.png` and `assets/characters/host-front.png` (front = seed).
+4. **Generate 4 angle variants** via `grok-imagine-image-quality` image-editing API. For each angle (`three-quarter-left`, `three-quarter-right`, `profile-left`, `profile-right`), POST to `/v1/images/edits` with the seed as `image` and prompt "the same person from <ANGLE> view, identical facial features, same hair, same age, same outfit, same background, same lighting". Save to `assets/characters/host-{angle}.png`.
+5. **Identity-drift benchmark.** Present the 5 PNGs side-by-side to the user. Either:
+   - Read all 5 via Claude's `Read` tool (returns image content for visual inspection); ask user to confirm consistency
+   - Write `assets/characters/benchmark.html` showing all 5 in a grid; ask the user to open it
+   The user replies `y` / `regen` / `single`.
+6. **If `regen`** (up to 3 cycles): regenerate the 4 angle variants with a stronger prompt ("exact same identity, photograph of the same person from a different angle, identical bone structure, identical hairline").
+7. **If `single`** OR benchmark fails after 3 regen cycles: set `narrator_bubble.character_kit.identity_benchmark_passed: false` and override all `narrator_bubble.clips[].character_ref` to `"front"`. Use the seed for every bubble clip.
+8. **On accept** (`y`): set `identity_benchmark_passed: true`. Write the cache. Continue.
+
+See `references/narrator.md#character-kit-generation` and `references/narrator.md#identity-drift-benchmark`.
+
+## 6.7 Narrator-clip-resolver (NEW in v1.2 — narrator bubble only)
+
+Only runs if `scene-plan.json#narrator_bubble.clips[]` is populated. Skip otherwise.
+
+1. **Chunk SCRIPT.md.** Strip section H3 markers, frontmatter, and inline emphasis tags (`<brand>`, `<num>`, `<cap>`, `<cta>`). Tokenize into sentences. Greedy-chunk to ≤14 words per chunk at sentence boundaries; single sentences >14 words allowed up to 18; split at commas if longer. Number of chunks = `ceil(total_seconds / 6)`. Pad or truncate the script to fit.
+2. **Assign angles** via the rotation pattern in `references/narrator.md#angle-rotation`:
+   - Clip 0: `front` (opener)
+   - Clip N-1: `front` (closer)
+   - Middle: cycle `three-quarter-left` → `three-quarter-right` → `front`
+   - Sparingly insert profiles (≤20% of total)
+   - Never the same angle in two consecutive clips
+   If `identity_benchmark_passed: false`, override all to `"front"`.
+3. **Populate `clips[]`** with `{ id, start_s, duration_s: 6, script, character_ref, asset_path: null }` for each chunk.
+4. **Check cache.** Per clip: `cache_key = sha256(prompt + image_hash + duration + aspect + resolution)`. Cache hits → copy MP4 from `assets/grok/.cache/<key>.mp4` to `assets/grok/bubble-<i>.mp4`, skip dispatch.
+5. **Dispatch remaining clips.** For each non-cached clip, POST to `https://api.x.ai/v1/videos/generations`:
+   ```json
+   {
+     "model": "grok-imagine-video",
+     "prompt": "The same person from the source image, framed head and shoulders, speaking naturally with measured cadence and professional delivery. Subtle head movement, natural blink, lips moving in sync with: \"<script chunk>\". Static camera, soft studio lighting matching the source, neutral solid background unchanged from source. No text on screen. No props. No other people.",
+     "image": "<base64 or URL of character_kit.angles[character_ref]>",
+     "duration": 6,
+     "aspect_ratio": "16:9",
+     "resolution": "720p"
+   }
+   ```
+   Concurrency cap: **8** (vs B-roll's 2 — many more clips here).
+6. **Poll** each request every 30s until `status: "done"`. Per-clip timeout 15 min. Total wall-clock soft milestone 90 min — log but don't fail.
+7. **Download** MP4s to `assets/grok/bubble-<i>.mp4`. URLs are temporary.
+8. **Patch** `narrator_bubble.clips[].asset_path` with local paths.
+
+**Failure modes:**
+
+| failure                              | branch                                                                              |
+|--------------------------------------|-------------------------------------------------------------------------------------|
+| `XAI_API_KEY` unset                  | Fail loudly before any API call                                                      |
+| `status: "failed"` / `"expired"`     | Demote that clip to a placeholder (static front image for 6s, silence)              |
+| Network timeout                      | Demote clip to placeholder; continue                                                 |
+| Wall-clock soft milestone (90 min)   | Log info message, continue                                                           |
+| SCRIPT.md too short for `total_seconds` | Pad script with repeated closing thought OR shorten `total_seconds` (warn user)  |
+| Clip download fails after `done`     | Retry up to 3 times; then demote to placeholder                                      |
+
+Full integration in `references/narrator.md` and `references/grok-imagine.md`.
+
 ## 7. Scaffold
 
 Use `npx hyperframes init` to create the project structure rather than crafting files by hand. See `references/cli.md#init`.
@@ -222,11 +283,12 @@ Author `index.html` (and optional `compositions/<id>.html` sub-comps) per `refer
 - DESIGN.md palette and type — no hard-coded generic colors/fonts
 - Per-word emphasis rules from `references/style-guide.md`
 
-The composition step renders three scene cases:
+The composition step renders three scene cases plus an optional overlay:
 
 - **Narrative scene** (`kind === "narrative"`, default): text + GSAP entrances per `references/composition.md`.
 - **B-roll scene** (`accent_visual.kind === "broll"` with `asset_path` populated): full-frame video clip with darkening overlay and text on the dark band. Layout in `references/composition.md#b-roll-layout`.
-- **Narrator scene** (`accent_visual.kind === "narrator"`): still ignored in v1.1 — that path is v3.
+- **Code-walkthrough scene** (`kind === "code-walkthrough"`): Prism.js syntax-highlighted code with reveal/highlight/diff per `references/code-walkthrough.md`.
+- **Narrator bubble overlay** (top-level `narrator_bubble` populated): added as a sibling to the main composition root, on its own track (track-index 10) at high z-index. Each `clips[]` entry becomes a `<video>` element scheduled by `data-start` / `data-duration`. **Bubble `<video>` elements are NOT `muted`** — they're the audio source. See `references/composition.md#narrator-bubble-overlay` and `references/narrator.md`.
 
 ## 9. Verification
 
@@ -290,3 +352,9 @@ If `--strict` or `--strict-all` are appropriate, add them after lint passes clea
 | Unsupported code language                    | Ask the user to pick a supported language for that block, or skip the walkthrough               |
 | Code-walkthrough scene with `code === null`  | Validation error; populate `code` or change `kind` to `narrative`                                |
 | More than 4 code-walkthrough scenes           | Soft cap warning; agent reviews whether all are needed; tutorial-heavy docs may keep all          |
+| Narrator bubble enabled, `XAI_API_KEY` unset | Fail loudly in step 6.6 before any image gen                                                       |
+| Narrator bubble identity-drift benchmark fails after 3 regens | Fall back to single-angle (all `clips[].character_ref = "front"`); `identity_benchmark_passed: false` |
+| Narrator clip fails (status `failed`/`expired`) | Demote to placeholder (static front image for 6s, silence); render proceeds                         |
+| Bubble wall-clock soft milestone (90 min)     | Log info message, continue (budget not an issue)                                                  |
+| SCRIPT.md too short for `total_seconds`        | Pad script with repeated closing thought OR shorten `total_seconds`; warn user                    |
+| User accidentally requests both `mode: narrator` (deprecated design) and bubble | Use bubble only; narrator-as-scene-kind was rejected in this design |

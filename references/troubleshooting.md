@@ -182,6 +182,91 @@ Cache key collision — the broll-resolver caches by `sha256(prompt + duration +
 - Disambiguate prompts (add scene-specific subject words)
 - Or clear cache: `rm -rf assets/grok/.cache/`
 
+## Narrator bubble issues
+
+### `XAI_API_KEY not set` when bubble was requested
+
+Step 6.6 fails loudly before any API call. Fix:
+
+```bash
+export XAI_API_KEY=xai-...
+```
+
+Add to your shell rc to persist. Re-invoke the skill.
+
+### Identity-drift benchmark fails repeatedly
+
+Symptom: the 5 character images don't look like the same person, even after 2–3 regeneration cycles.
+
+Options:
+
+1. **Accept single-angle fallback.** Reply `single` at the prompt; the skill uses `host-front.png` for every clip. Less visual variety; identity guaranteed.
+2. **Hand-tune the seed prompt.** Edit `assets/characters/host-seed.png` manually (or supply your own photo), then re-run starting from step 6.6 with cache invalidated (`rm -rf assets/characters/.cache/`).
+3. **Tighten the angle prompts.** Edit `references/grok-imagine.md#identity-preserving-prompts` to add more "identical" descriptors. Then regenerate.
+
+### Bubble clip generates but has no audio
+
+This shouldn't happen if Grok Imagine outputs audio as expected. If `ffprobe assets/grok/bubble-N.mp4` shows no audio stream:
+
+- Confirm xAI service status (degraded service can return silent video)
+- Re-dispatch the specific clip with the same prompt — sometimes audio renders inconsistently
+- If all clips are silent, file a support ticket with xAI; the docs don't currently mention audio output
+- As a temporary workaround, the user could run a TTS pass externally (Kokoro / ElevenLabs) and mux audio onto the silent bubble clips with `ffmpeg -i bubble-N.mp4 -i narration.wav -c:v copy -c:a aac out.mp4`
+
+### Bubble mouth movement doesn't match spoken words
+
+Prompt-driven lipsync is approximate. Mitigations:
+
+- Use shorter chunks (10 words instead of 14) so each clip has tighter prompt control
+- Add "lips clearly forming each word" to the per-clip prompt (already in the canonical template)
+- Accept the imperfection — the 6s cuts and angle rotation are designed to hide it
+
+### Bubble video plays without audio in preview / render
+
+Confirm `<video>` tags in the bubble do NOT have `muted` set. This is the most common cause — copy-paste from B-roll patterns leaves `muted` on the bubble.
+
+```html
+<!-- WRONG: bubble is silent -->
+<video data-start="0" data-duration="6" src="bubble-0.mp4" muted playsinline></video>
+
+<!-- RIGHT: bubble has audio -->
+<video data-start="0" data-duration="6" src="bubble-0.mp4" playsinline></video>
+```
+
+### Audio is choppy at every 6 seconds
+
+Each clip is independent, so clip boundaries can produce audio cuts. Mitigations:
+
+- Chunk SCRIPT.md at sentence boundaries (not mid-sentence) so each clip ends on a natural pause
+- Crossfade clip entries with GSAP: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)` — softens the visual cut; audio cut is shorter than the crossfade
+- v2 will add audio crossfade via WebAudio API or `<audio>` element overlap
+
+### Concurrent API requests hit rate limits
+
+Symptom: some clips return `429 Too Many Requests` or fail with "rate limit exceeded".
+
+xAI rate limits aren't documented publicly. Mitigations:
+
+- Lower the concurrency cap in step 6.7 from 8 to 4 (edit `references/pipeline.md` instance and rerun)
+- Pace dispatch — wait 30s between waves
+- File a support ticket to request higher limits
+
+### Bubble obscures key content in the main scene
+
+Default bubble position (bottom-right) may overlap with B-roll text-overlay bands or code-walkthrough scenes' bottom edge.
+
+Mitigations (manual, v1):
+
+- Change `narrator_bubble.position` to a different corner (top-right is often best for code-heavy videos)
+- Edit the bubble CSS in `index.html` to use a smaller `width` / `height` (e.g. 280px)
+- Move the bubble container further from the edge (e.g. `bottom: 120px; right: 120px;`)
+
+Automatic per-scene repositioning is deferred to v2.
+
+### Wall-clock exceeds 90 minutes
+
+Logged as a soft milestone; the skill continues. For 5-min+ videos at concurrency 8, total can exceed 2 hours. No fix needed — the user said budget isn't an issue. If wall-clock becomes a constraint, lower target `total_seconds` or split into shorter videos.
+
 ## Prism / code-walkthrough issues
 
 ### Code renders but no syntax colors

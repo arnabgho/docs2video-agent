@@ -100,9 +100,55 @@ The machine-readable scene plan. Composition step reads this to author HTML.
       "notes": null
     }
   ],
-  "character_kit": null
+  "narrator_bubble": null
 }
 ```
+
+### `narrator_bubble` (v1.2 — opt-in)
+
+When the user requests the Loom-style overlay, `narrator_bubble` is populated. Otherwise `null`.
+
+```json
+{
+  "position": "bottom-right" | "bottom-left" | "top-right" | "top-left",
+  "diameter_px": 320,
+  "character_kit": {
+    "seed": "./assets/characters/host-seed.png",
+    "angles": {
+      "front": "./assets/characters/host-front.png",
+      "three-quarter-left": "./assets/characters/host-tql.png",
+      "three-quarter-right": "./assets/characters/host-tqr.png",
+      "profile-left": "./assets/characters/host-pl.png",
+      "profile-right": "./assets/characters/host-pr.png"
+    },
+    "identity_benchmark_passed": true | false
+  },
+  "clips": [
+    {
+      "id": "bubble-0",
+      "start_s": 0,
+      "duration_s": 6,
+      "script": "14-word chunk of SCRIPT.md narration",
+      "character_ref": "front" | "three-quarter-left" | "three-quarter-right" | "profile-left" | "profile-right",
+      "asset_path": null | "./assets/grok/bubble-0.mp4"
+    }
+  ]
+}
+```
+
+#### Constraints (validated at step 6.7)
+
+- `character_kit.angles` keys ∈ {front, three-quarter-left, three-quarter-right, profile-left, profile-right}
+- If `identity_benchmark_passed: false`, ALL `clips[].character_ref` MUST be `"front"`
+- `clips[]` is non-empty; `clips[i].start_s = i * 6`; every `duration_s` is `6`
+- Sum of `clips[].duration_s` equals `total_seconds` ± 1
+- First clip `character_ref === "front"`; last clip `character_ref === "front"`
+- No two consecutive clips share the same `character_ref`
+- `profile-left` + `profile-right` total count ≤ 20% of `clips.length`
+- Each `clips[i].script` is the spoken chunk for that 6-second slot
+- `clips[i].asset_path` is `null` until the narrator-clip-resolver step downloads the generated MP4
+
+Full design in `references/narrator.md`. v1.2 schema is forward-compatible with future additions (per-scene bubble suppression, alternate diameters, etc.).
 
 Constraints:
 

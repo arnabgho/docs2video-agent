@@ -168,7 +168,7 @@ Implement transitions on the **next** scene's entrance, not the current scene's 
 
 - **Deterministic.** No `Math.random()`, `Date.now()`, no infinite repeats (`repeat: -1`). Seeded PRNG if needed.
 - **GSAP visual properties only.** Animate `opacity`/`autoAlpha`, `x`/`y`, `scale`, `rotation`, `color`, `backgroundColor`, `borderRadius`, transforms. Do NOT animate `visibility` or `display`, do NOT call `video.play()` or `audio.play()`.
-- **Video tags must be `muted playsinline`.** Audio is always a separate `<audio>` element on its own track.
+- **Video tags must be `muted playsinline`.** Audio is always a separate `<audio>` element on its own track. **Exception**: narrator bubble overlay `<video>` elements (v1.2) are `playsinline` but NOT `muted` — they carry the bubble audio. All other videos remain muted.
 - **No generic colors or fonts.** Pull palette and type from `DESIGN.md`. `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned.
 - **Layout before animation.** Hero-frame CSS first, then `gsap.from()`. Never the inverse.
 
@@ -261,6 +261,82 @@ Do NOT animate the video element itself. Hyperframes handles its playback determ
 - B-roll scene `data-duration` MUST equal the video's actual duration (default 6s, but check the clip's `data-duration` or media metadata)
 
 Full B-roll integration (when it triggers, prompt strategy, ≤2 cap) in `references/grok-imagine.md`.
+
+## Narrator bubble overlay (v1.2)
+
+Opt-in Loom-style circular PiP of a synthesized host. The bubble is a **top-level overlay**, not a per-scene field — it lives as a sibling to the main composition root and runs for the full video duration.
+
+### Structure
+
+```html
+<body>
+  <!-- Main composition (unchanged from v1.1) -->
+  <div data-composition-id="main" data-width="1920" data-height="1080">
+    <!-- scenes here -->
+  </div>
+
+  <!-- Narrator bubble overlay -->
+  <div class="narrator-bubble">
+    <video data-start="0"   data-duration="6" data-track-index="10"
+           src="assets/grok/bubble-0.mp4" playsinline></video>
+    <video data-start="6"   data-duration="6" data-track-index="10"
+           src="assets/grok/bubble-1.mp4" playsinline></video>
+    <video data-start="12"  data-duration="6" data-track-index="10"
+           src="assets/grok/bubble-2.mp4" playsinline></video>
+    <!-- one per clip ... -->
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <script src="timeline.js"></script>
+</body>
+```
+
+### CSS
+
+```css
+.narrator-bubble {
+  position: absolute;
+  bottom: 80px;
+  right: 80px;
+  width: 320px;
+  height: 320px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 4px solid var(--design-accent);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+  z-index: 10;
+}
+.narrator-bubble video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* IMPORTANT: NOT muted — bubble audio is the only audio in the video */
+}
+```
+
+### Position alternatives
+
+`narrator_bubble.position` controls which corner. Just swap the corresponding CSS:
+
+```css
+/* bottom-left */  bottom: 80px; left: 80px;
+/* top-right   */  top:    80px; right: 80px;
+/* top-left    */  top:    80px; left: 80px;
+```
+
+### Rules
+
+- Bubble `<video>` elements are `playsinline` but **NOT** `muted` — they're the only audio source in the final video
+- All other videos in the composition (B-roll, etc.) remain `muted` per the standard rule
+- Track-index `10` keeps bubble clips on their own Hyperframes track (separated from scene-level video clips on tracks 0–2)
+- z-index 10 on `.narrator-bubble` keeps the bubble visually on top of every scene
+- Crossfade each bubble clip's entry to soften the 6s cuts: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)`
+- Bubble runs for the full `total_seconds`; sum of `narrator_bubble.clips[].duration_s` must equal `total_seconds` (±1)
+- `data-start` for each clip is cumulative — clip 0 starts at 0, clip 1 at 6, clip 2 at 12, etc.
+
+Full design in `references/narrator.md`.
 
 ## Code walkthrough scenes (v1.1)
 
