@@ -4,7 +4,7 @@ AI-generated visuals via xAI's Grok Imagine APIs. Three uses in docs2video:
 
 - **B-roll** (v1.1) — atmospheric clips, ≤2 per video, via text-to-video. See "B-roll" sections below.
 - **Narrator bubble clips** (v1.2) — synthesized host speaking the script in 6s chunks, via image-to-video. See "Image-to-video (narrator bubble)" section.
-- **Character-kit angle variants** (v1.2) — generated from the seed character, via image-editing. See "Image-editing (character kit)" section.
+- **Character-kit framing variants** (v1.2) — generated from the seed character via image-editing: `medium` (= seed copy), `wide`, `close`, `tight`. All face forward; zoom varies. See "Image-editing (character kit)" section.
 
 ## API summary
 
@@ -200,7 +200,7 @@ Per-clip cache key: `sha256(prompt + image_hash + duration + aspect + resolution
 
 ## Image-editing (character kit — v1.2)
 
-For generating angle variants of the seed character, used by step 6.6 (character-kit generation).
+For generating framing variants of the seed character (zoom in/out), used by step 6.6 (character-kit generation). Three calls per kit: `wide`, `close`, `tight`. The `medium` framing is a direct copy of the seed — no image-edit call.
 
 ```bash
 curl -X POST https://api.x.ai/v1/images/edits \
@@ -208,23 +208,29 @@ curl -X POST https://api.x.ai/v1/images/edits \
   -H "Content-Type: application/json" \
   -d '{
     "model": "grok-imagine-image-quality",
-    "prompt": "the same person from a three-quarter left view, identical facial features, same hair, same age, same outfit, same background, same lighting",
+    "prompt": "the same person in a closer framing, head and minimal shoulders only, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)",
     "image": { "url": "data:image/png;base64,...", "type": "image_url" }
   }'
 ```
 
-### Identity-preserving prompts
+### Identity- and pose-preserving prompts
 
-The single most important word: **"identical"** repeated. Identity-preservation isn't documented as a feature of the image-editing model; the "identical X, identical Y" pattern is empirically the strongest hint.
+Two phrases do the heavy lifting:
 
-Standard angle prompts (used by step 6.6):
+- **"identical facial features, same hair, same age, same outfit, same background, same lighting"** — identity anchor (carried over from the rotation design)
+- **"same head pose, same camera angle (facing forward)"** — NEW pose anchor. Prevents the model from accidentally rotating during a zoom edit. Framings are zoom variations, not rotations — the head must stay facing forward.
 
-- `three-quarter-left`: "the same person from a three-quarter left view, identical facial features, same hair, same age, same outfit, same background, same lighting"
-- `three-quarter-right`: (mirror)
-- `profile-left`: "the same person from a left profile view, ..." (same suffix)
-- `profile-right`: "the same person from a right profile view, ..." (same suffix)
+Standard framing prompts (used by step 6.6):
 
-For the regeneration loop (when identity-benchmark fails): append "exact same identity, photograph of the same person from a different angle, identical bone structure, identical hairline".
+- **`wide`**: "the same person in a wider framing, showing head, full shoulders, and upper chest, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)"
+- **`close`**: "the same person in a closer framing, head and minimal shoulders only, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)"
+- **`tight`**: "the same person in a tight close-up, face from forehead to chin only, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)"
+
+For the regeneration loop (when identity-benchmark fails): append "exact same person, identical bone structure, identical hairline" to each framing prompt.
+
+### Why framings instead of rotation angles
+
+The earlier rotation design (v1.2 initial) asked the model for three-quarter and profile views. That required the model to predict unseen parts of the head, which produced visible identity drift across the kit. Framings keep the same forward pose and only change the crop — the model just has to extend or trim the visible area. Drift is much lower.
 
 ### Output
 
@@ -232,9 +238,9 @@ PNG, same resolution as input (1024×1024 in our case).
 
 ### Concurrency for character-kit
 
-4 concurrent (only 4 calls total — one per non-front angle; front uses the seed verbatim).
+3 concurrent (only 3 calls total — one each for `wide`, `close`, `tight`; `medium` is the seed copy).
 
-Cache key for the kit: `sha256(seed_prompt + tone)`. Identical reruns reuse the kit.
+Cache key for the kit: `sha256(seed_prompt + tone + gender + seed_descriptor_override?)`. Identical reruns reuse the kit, including the same gender / descriptor combination.
 
 ## Seed image generation (character kit — v1.2)
 

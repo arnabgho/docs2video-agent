@@ -112,14 +112,17 @@ When the user requests the Loom-style overlay, `narrator_bubble` is populated. O
 {
   "position": "bottom-right" | "bottom-left" | "top-right" | "top-left",
   "diameter_px": 320,
+  "character": {
+    "gender": "female" | "male",
+    "seed_descriptor_override": null | "string (free-form descriptor; replaces tone × gender default)"
+  },
   "character_kit": {
     "seed": "./assets/characters/host-seed.png",
-    "angles": {
-      "front": "./assets/characters/host-front.png",
-      "three-quarter-left": "./assets/characters/host-tql.png",
-      "three-quarter-right": "./assets/characters/host-tqr.png",
-      "profile-left": "./assets/characters/host-pl.png",
-      "profile-right": "./assets/characters/host-pr.png"
+    "framings": {
+      "medium": "./assets/characters/host-medium.png",
+      "wide": "./assets/characters/host-wide.png",
+      "close": "./assets/characters/host-close.png",
+      "tight": "./assets/characters/host-tight.png"
     },
     "identity_benchmark_passed": true | false
   },
@@ -129,7 +132,7 @@ When the user requests the Loom-style overlay, `narrator_bubble` is populated. O
       "start_s": 0,
       "duration_s": 6,
       "script": "14-word chunk of SCRIPT.md narration",
-      "character_ref": "front" | "three-quarter-left" | "three-quarter-right" | "profile-left" | "profile-right",
+      "character_ref": "medium" | "wide" | "close" | "tight",
       "asset_path": null | "./assets/grok/bubble-0.mp4"
     }
   ]
@@ -138,13 +141,16 @@ When the user requests the Loom-style overlay, `narrator_bubble` is populated. O
 
 #### Constraints (validated at step 6.7)
 
-- `character_kit.angles` keys ∈ {front, three-quarter-left, three-quarter-right, profile-left, profile-right}
-- If `identity_benchmark_passed: false`, ALL `clips[].character_ref` MUST be `"front"`
+- `character.gender` defaults to `"female"` if not specified
+- `character.seed_descriptor_override` when non-null wins over `gender` for the seed prompt's `subject_prefix`
+- `character_kit.framings` keys ∈ {medium, wide, close, tight}
+- `medium = seed` (the seed image is copied to `host-medium.png` — no image-edit call for medium)
+- If `identity_benchmark_passed: false`, ALL `clips[].character_ref` MUST be `"medium"`
 - `clips[]` is non-empty; `clips[i].start_s = i * 6`; every `duration_s` is `6`
 - Sum of `clips[].duration_s` equals `total_seconds` ± 1
-- First clip `character_ref === "front"`; last clip `character_ref === "front"`
+- First clip `character_ref === "medium"`; last clip `character_ref === "medium"`
 - No two consecutive clips share the same `character_ref`
-- `profile-left` + `profile-right` total count ≤ 20% of `clips.length`
+- `tight` count ≤ 15% of `clips.length`
 - Each `clips[i].script` is the spoken chunk for that 6-second slot
 - `clips[i].asset_path` is `null` until the narrator-clip-resolver step downloads the generated MP4
 
@@ -220,40 +226,11 @@ Two shapes: `broll` (active in v1.1, AI-generated via Grok Imagine) and `narrato
 
 See `references/grok-imagine.md` for the API integration, prompt strategy, and ≤2-cap enforcement layers.
 
-### `narrator` (deferred — v3)
+### `narrator` (deprecated — superseded by `narrator_bubble` top-level field)
 
-```json
-{
-  "kind": "narrator",
-  "prompt": "string (script line spoken in clip)",
-  "duration_s": 6,
-  "aspect_ratio": "16:9",
-  "resolution": "720p",
-  "angle": "front" | "three-quarter-left" | "three-quarter-right" | "profile-left" | "profile-right",
-  "character_ref": "./assets/characters/host-front.png",
-  "asset_path": "./assets/grok/scene-3.mp4"
-}
-```
+The original per-scene `accent_visual.kind === "narrator"` design has been replaced by the **top-level `narrator_bubble` overlay** (v1.2). Narrator no longer lives at the scene level. See the `narrator_bubble` section below for the active shape.
 
-When `narrator` is used, the top-level `character_kit` must be populated:
-
-```json
-{
-  "character_kit": {
-    "seed": "./assets/characters/host-seed.png",
-    "angles": {
-      "front": "./assets/characters/host-front.png",
-      "three-quarter-left": "./assets/characters/host-tql.png",
-      "three-quarter-right": "./assets/characters/host-tqr.png",
-      "profile-left": "./assets/characters/host-pl.png",
-      "profile-right": "./assets/characters/host-pr.png"
-    },
-    "identity_benchmark_passed": true
-  }
-}
-```
-
-As of v1.1, the composition step renders `broll` scenes (per the layout in `references/composition.md#b-roll-layout`). Scenes with `accent_visual.kind === "narrator"` are still ignored — that path is v3.
+Composition step accepts but ignores any legacy `accent_visual.kind === "narrator"` values in case older scene-plans are recycled.
 
 ## Reserved paths
 

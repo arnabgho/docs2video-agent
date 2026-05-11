@@ -200,9 +200,9 @@ Symptom: the 5 character images don't look like the same person, even after 2–
 
 Options:
 
-1. **Accept single-angle fallback.** Reply `single` at the prompt; the skill uses `host-front.png` for every clip. Less visual variety; identity guaranteed.
+1. **Accept single-framing fallback.** Reply `single` at the prompt; the skill uses `host-medium.png` (= seed) for every clip. Less visual variety; identity guaranteed.
 2. **Hand-tune the seed prompt.** Edit `assets/characters/host-seed.png` manually (or supply your own photo), then re-run starting from step 6.6 with cache invalidated (`rm -rf assets/characters/.cache/`).
-3. **Tighten the angle prompts.** Edit `references/grok-imagine.md#identity-preserving-prompts` to add more "identical" descriptors. Then regenerate.
+3. **Tighten the framing prompts.** Edit `references/grok-imagine.md#identity--and-pose-preserving-prompts` to add stronger "identical" anchors. Then regenerate.
 
 ### Bubble clip generates but has no audio
 
@@ -219,7 +219,7 @@ Prompt-driven lipsync is approximate. Mitigations:
 
 - Use shorter chunks (10 words instead of 14) so each clip has tighter prompt control
 - Add "lips clearly forming each word" to the per-clip prompt (already in the canonical template)
-- Accept the imperfection — the 6s cuts and angle rotation are designed to hide it
+- Accept the imperfection — the 6s cuts and framing rotation are designed to hide it (zoom in/out cuts feel like editorial choices)
 
 ### Bubble video plays without audio in preview / render
 

@@ -208,16 +208,20 @@ Full integration detail in `references/grok-imagine.md`.
 Only runs if `scene-plan.json#narrator_bubble` is populated. Skip otherwise.
 
 1. **Check env.** `XAI_API_KEY` must be set. Fail loudly if not: "Narrator bubble requested but XAI_API_KEY is not set."
-2. **Check cache.** `cache_key = sha256(seed_prompt + tone)`. If `assets/characters/.cache/<key>/` exists with all 5 PNGs, copy them to `assets/characters/host-*.png` and skip generation.
-3. **Generate seed image** via xAI image generation. Prompt: per-tone prefix from `references/style-guide.md#narrator-seed-prompts` + universal suffix ("photorealistic, sharp focus, looking directly at camera, natural smile, no text or logos visible, no other people, no props"). Output 1024×1024. Save to `assets/characters/host-seed.png` and `assets/characters/host-front.png` (front = seed).
-4. **Generate 4 angle variants** via `grok-imagine-image-quality` image-editing API. For each angle (`three-quarter-left`, `three-quarter-right`, `profile-left`, `profile-right`), POST to `/v1/images/edits` with the seed as `image` and prompt "the same person from <ANGLE> view, identical facial features, same hair, same age, same outfit, same background, same lighting". Save to `assets/characters/host-{angle}.png`.
-5. **Identity-drift benchmark.** Present the 5 PNGs side-by-side to the user. Either:
+2. **Resolve subject prefix** for the seed prompt:
+   - If `narrator_bubble.character.seed_descriptor_override` is set, use it verbatim as `subject_prefix`.
+   - Else look up `subject_prefix` in `references/style-guide.md#narrator-seed-prompts` by `(tone, gender)`. `gender` defaults to `"female"` if not specified.
+3. **Assemble seed prompt**: `{subject_prefix}, {tone_style_suffix}, {universal_suffix}`. The latter two come from `references/style-guide.md`.
+4. **Check cache.** `cache_key = sha256(seed_prompt + tone + gender + seed_descriptor_override?)`. If `assets/characters/.cache/<key>/` exists with all 5 PNGs (seed + medium + wide + close + tight), copy them to `assets/characters/host-*.png` and skip generation.
+5. **Generate seed image** via xAI image generation (`POST /v1/images/generations`, model `grok-imagine-image-quality`). Output 1024×1024. Save to `assets/characters/host-seed.png` AND `assets/characters/host-medium.png` (medium = seed copy, no edit call needed).
+6. **Generate 3 framing variants** via `grok-imagine-image-quality` image-editing API. For each framing (`wide`, `close`, `tight`), POST to `/v1/images/edits` with the seed as `image` and the framing prompt from `references/grok-imagine.md#image-editing-character-kit--v12`. Save to `assets/characters/host-{framing}.png`. Concurrency 3 (one per framing).
+7. **Identity-drift benchmark.** Present the 5 PNGs side-by-side (seed, medium, wide, close, tight) to the user. Either:
    - Read all 5 via Claude's `Read` tool (returns image content for visual inspection); ask user to confirm consistency
    - Write `assets/characters/benchmark.html` showing all 5 in a grid; ask the user to open it
-   The user replies `y` / `regen` / `single`.
-6. **If `regen`** (up to 3 cycles): regenerate the 4 angle variants with a stronger prompt ("exact same identity, photograph of the same person from a different angle, identical bone structure, identical hairline").
-7. **If `single`** OR benchmark fails after 3 regen cycles: set `narrator_bubble.character_kit.identity_benchmark_passed: false` and override all `narrator_bubble.clips[].character_ref` to `"front"`. Use the seed for every bubble clip.
-8. **On accept** (`y`): set `identity_benchmark_passed: true`. Write the cache. Continue.
+   The user replies `y` / `regen` / `single`. Drift expectations are much lower than the prior rotation design — framings only need different crops of the same forward-facing pose.
+8. **If `regen`** (up to 3 cycles): regenerate the 3 framing variants with stronger anchors ("exact same person, identical bone structure, identical hairline" appended to each framing prompt).
+9. **If `single`** OR benchmark fails after 3 regen cycles: set `narrator_bubble.character_kit.identity_benchmark_passed: false` and override all `narrator_bubble.clips[].character_ref` to `"medium"`. Use `host-medium.png` (= seed) for every bubble clip.
+10. **On accept** (`y`): set `identity_benchmark_passed: true`. Write the cache. Continue.
 
 See `references/narrator.md#character-kit-generation` and `references/narrator.md#identity-drift-benchmark`.
 
@@ -226,13 +230,13 @@ See `references/narrator.md#character-kit-generation` and `references/narrator.m
 Only runs if `scene-plan.json#narrator_bubble.clips[]` is populated. Skip otherwise.
 
 1. **Chunk SCRIPT.md.** Strip section H3 markers, frontmatter, and inline emphasis tags (`<brand>`, `<num>`, `<cap>`, `<cta>`). Tokenize into sentences. Greedy-chunk to ≤14 words per chunk at sentence boundaries; single sentences >14 words allowed up to 18; split at commas if longer. Number of chunks = `ceil(total_seconds / 6)`. Pad or truncate the script to fit.
-2. **Assign angles** via the rotation pattern in `references/narrator.md#angle-rotation`:
-   - Clip 0: `front` (opener)
-   - Clip N-1: `front` (closer)
-   - Middle: cycle `three-quarter-left` → `three-quarter-right` → `front`
-   - Sparingly insert profiles (≤20% of total)
-   - Never the same angle in two consecutive clips
-   If `identity_benchmark_passed: false`, override all to `"front"`.
+2. **Assign framings** via the rotation pattern in `references/narrator.md#framing-rotation`:
+   - Clip 0: `medium` (opener)
+   - Clip N-1: `medium` (closer)
+   - Middle: cycle `close` → `medium` → `wide` → `medium` (return to `medium` regularly)
+   - Sparingly insert `tight` (≤15% of total) for emphasis moments
+   - Never the same framing in two consecutive clips
+   If `identity_benchmark_passed: false`, override all to `"medium"`.
 3. **Populate `clips[]`** with `{ id, start_s, duration_s: 6, script, character_ref, asset_path: null }` for each chunk.
 4. **Check cache.** Per clip: `cache_key = sha256(prompt + image_hash + duration + aspect + resolution)`. Cache hits → copy MP4 from `assets/grok/.cache/<key>.mp4` to `assets/grok/bubble-<i>.mp4`, skip dispatch.
 5. **Dispatch remaining clips.** For each non-cached clip, POST to `https://api.x.ai/v1/videos/generations`:
@@ -240,7 +244,7 @@ Only runs if `scene-plan.json#narrator_bubble.clips[]` is populated. Skip otherw
    {
      "model": "grok-imagine-video",
      "prompt": "The same person from the source image, framed head and shoulders, speaking naturally with measured cadence and professional delivery. Subtle head movement, natural blink, lips moving in sync with: \"<script chunk>\". Static camera, soft studio lighting matching the source, neutral solid background unchanged from source. No text on screen. No props. No other people.",
-     "image": "<base64 or URL of character_kit.angles[character_ref]>",
+     "image": "<base64 or URL of character_kit.framings[character_ref]>",
      "duration": 6,
      "aspect_ratio": "16:9",
      "resolution": "720p"

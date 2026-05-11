@@ -35,6 +35,12 @@ For the narrator bubble overlay (Loom-style PiP — opt-in feature, adds 50–90
 - "with host narration"
 - "as a presented walkthrough"
 
+Narrator gender defaults to female. To override:
+
+- "with male narrator" / "with a male narrator bubble" → male host
+- "with female narrator" / "with a female narrator bubble" → female host (also default)
+- Free-form override: "with a narrator who is a [descriptor]" → captured as `seed_descriptor_override`, used verbatim in the seed prompt
+
 Skip for: short social clips (use Hyperframes' product-promo template directly), live-action edits, or anything <3 min target.
 
 ## Prerequisites
@@ -52,7 +58,7 @@ Surface failures of any of these *before* generating HTML — they are tells tha
 - **Layout before animation**: write static CSS for each scene's hero frame first; only then add `gsap.from()` entrances. See `references/composition.md#layout-before-animation`.
 - **Pacing**: narrative 10–15s, code-walkthrough 12–18s. Total ≥180s. Target 180–300s. Ceiling ~600s for long docs.
 - **≤2 B-roll clips per video.** Never on first or final scene. See `references/grok-imagine.md`.
-- **Narrator bubble (when enabled):** `XAI_API_KEY` required; character_kit generated and identity-benchmarked once per project; bubble `<video>` elements are NOT `muted` (exception to the muted rule); each bubble clip exactly 6s; profiles ≤20% of bubble clips; never same angle two clips in a row; first and last bubble clips are `front`. See `references/narrator.md`.
+- **Narrator bubble (when enabled):** `XAI_API_KEY` required; character_kit generated (1 seed + 3 framings via image-edit; medium = seed copy) and identity-benchmarked once per project; bubble `<video>` elements are NOT `muted` (exception to the muted rule); each bubble clip exactly 6s; framings face forward (no rotation); `tight` ≤15% of bubble clips; never same framing two clips in a row; first and last bubble clips use `medium`; narrator `gender` defaults to `"female"`. See `references/narrator.md`.
 - **No generic colors or fonts.** `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned. If you reach for them, you skipped the DESIGN.md gate.
 - **Deterministic only.** No `Math.random()`, `Date.now()`, no infinite repeats. Use seeded PRNG if needed.
 
@@ -67,8 +73,8 @@ Detailed in `references/pipeline.md`. High-level:
 5. **Storyboard** — one paragraph per scene (hero frame, entrance, transition). Output: `STORYBOARD.md`.
 6. **Scene plan** — section → 1–3 scenes. Narrative 10–15s, code-walkthrough 12–18s. Target 18–25 scenes for a 3–5 min video, up to ~40 for long. May flag up to **2** scenes for B-roll (`accent_visual.kind === "broll"`, never first/last) and emit `kind: "code-walkthrough"` scenes when source has code blocks ≥5 lines (soft cap ≤4). Pick template per `references/pipeline.md#template-selection`. Output: `scene-plan.json`.
 7. **Broll-resolver (only if any B-roll scenes)** — validate the ≤2 cap and first/last constraint; check `XAI_API_KEY`; dispatch Grok Imagine generations concurrently; poll until done (5–15 min wall-clock); download MP4s to `assets/grok/<scene-id>.mp4`; patch scene-plan with local paths. See `references/grok-imagine.md`.
-8. **Character-kit (only if narrator bubble enabled)** — generate the seed character via xAI image gen (tone-derived prompt), then 4 angle variants via image-editing API. Save to `assets/characters/`. Run the identity-drift benchmark; on failure, fall back to single-angle. See `references/narrator.md#character-kit-generation`.
-9. **Narrator-clip-resolver (only if narrator bubble enabled)** — chunk SCRIPT.md into ~14-word/6s segments, assign angles via rotation pattern, dispatch image-to-video calls to Grok with the character image and embedded script line (concurrency 8). Poll, download MP4s to `assets/grok/bubble-N.mp4`. Wall-clock 50–90 min for a 3–5 min video. See `references/narrator.md`.
+8. **Character-kit (only if narrator bubble enabled)** — generate the seed character via xAI image gen (tone × gender prompt; default female), then 3 framing variants (wide / close / tight) via image-editing API; `medium = seed` is a direct copy. Save to `assets/characters/`. Run the identity-drift benchmark; on failure, fall back to `medium`-only. See `references/narrator.md#character-kit-generation`.
+9. **Narrator-clip-resolver (only if narrator bubble enabled)** — chunk SCRIPT.md into ~14-word/6s segments, assign framings via rotation (medium / wide / close / tight, all forward-facing), dispatch image-to-video calls to Grok with the character image and embedded script line (concurrency 8). Poll, download MP4s to `assets/grok/bubble-N.mp4`. Wall-clock 50–90 min for a 3–5 min video. See `references/narrator.md`.
 10. **Scaffold the Hyperframes project** — `npx hyperframes init <slug> --example <template> --non-interactive`. See `references/cli.md`.
 11. **Build composition** — author `index.html` following `references/composition.md` and `references/gsap.md`. Apply `references/style-guide.md` guardrails. Scene cases handled:
     - **Narrative**: text + GSAP entrances (default)
@@ -89,7 +95,7 @@ Every successful run leaves these artifacts in the project directory, checked in
 - `scene-plan.json` — machine-readable scene plan
 - `index.html` (+ optional `compositions/*.html`) — the Hyperframes composition
 - `assets/grok/scene-*.mp4` (only when B-roll is used) — generated Grok Imagine clips, gitignored
-- `assets/characters/host-*.png` (only when narrator bubble is enabled) — seed + 4 angle variants, gitignored
+- `assets/characters/host-*.png` (only when narrator bubble is enabled) — seed + 4 framing variants (medium = seed copy, wide / close / tight), gitignored
 - `assets/grok/bubble-*.mp4` (only when narrator bubble is enabled) — sequential bubble clips, gitignored
 - `out/<slug>.mp4` — the rendered video
 
@@ -112,7 +118,7 @@ If any of these is missing on a "successful" run, the pipeline is broken.
 - **Code block <5 lines**: don't emit a code-walkthrough scene; the snippet can appear inline within a narrative scene.
 - **Code block >40 lines**: split into multiple code-walkthrough scenes using `highlight` style.
 - **`XAI_API_KEY` missing but narrator bubble enabled**: character-kit step fails loudly before any API call. User must set the key or re-invoke without the bubble.
-- **Identity-drift benchmark fails after 3 regeneration cycles**: fall back to single-angle mode — `identity_benchmark_passed: false`, all `clips[].character_ref` overridden to `"front"`. Render proceeds with the seed image for every bubble clip.
+- **Identity-drift benchmark fails after 3 regeneration cycles**: fall back to `medium`-only mode — `identity_benchmark_passed: false`, all `clips[].character_ref` overridden to `"medium"`. Render proceeds with the seed image for every bubble clip.
 - **Narrator-clip generation fails** for a bubble clip: log the failure, demote that clip to a placeholder (silent gap of 6s with the bubble showing the static front image). Render proceeds — single-clip failures don't abort the run.
 - **Bubble wall-clock exceeds 90 min**: log informational milestone, continue. User said budget isn't an issue.
 - **SCRIPT.md is shorter than total_seconds requires**: pad with repeated closing thought or shorten `total_seconds`. Warn the user.
@@ -127,7 +133,7 @@ If any of these is missing on a "successful" run, the pipeline is broken.
 - [`references/style-guide.md`](references/style-guide.md) — tone detection table, per-word emphasis, animation guardrails, B-roll prompts, Prism palette derivation, monospace per tone
 - [`references/grok-imagine.md`](references/grok-imagine.md) — xAI API integration (video gen, image-to-video, image-editing), B-roll prompt strategy, narrator-bubble integration, ≤2 cap, polling, caching
 - [`references/code-walkthrough.md`](references/code-walkthrough.md) — Prism setup, the 3 render styles (`reveal` / `highlight` / `diff`), language detection
-- [`references/narrator.md`](references/narrator.md) — narrator bubble overlay design, character-kit gen, script chunking, angle rotation, identity-drift benchmark, per-clip prompts
+- [`references/narrator.md`](references/narrator.md) — narrator bubble overlay design, character-kit gen, script chunking, framing rotation, identity-drift benchmark, gender control, per-clip prompts
 - [`references/troubleshooting.md`](references/troubleshooting.md) — chrome-shell, FFmpeg, Grok / xAI, Prism, narrator-bubble, render errors
 
 ---

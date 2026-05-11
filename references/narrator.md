@@ -47,60 +47,70 @@ The bubble shows one synthesized character. Generated once per project at step 6
 
 ### Seed image — `assets/characters/host-seed.png`
 
-Generated via xAI image generation. The prompt is derived from the doc's tone (from DESIGN.md). Tone-specific seed prefixes (also in `style-guide.md#narrator-seed-prompts`):
+Generated via xAI image generation. The prompt is assembled from three pieces (full detail in `style-guide.md#narrator-seed-prompts`):
 
-| tone           | seed prompt prefix                                                                       |
-|----------------|------------------------------------------------------------------------------------------|
-| `corporate`    | "professional in their 30s, neutral solid backdrop, soft studio lighting, head-and-shoulders framing, business-casual attire" |
-| `tutorial`     | "approachable engineer in their 30s, clean studio, head-and-shoulders framing, casual attire" |
-| `storytelling` | "warm thoughtful presenter, soft golden lighting, head-and-shoulders framing, comfortable attire" |
-| `hype`         | "high-energy presenter in their late 20s, bold solid backdrop, dynamic studio lighting, head-and-shoulders framing, sharp attire" |
+```
+{subject_prefix}, {tone_style_suffix}, {universal_suffix}
+```
 
-Common requirements (appended to every seed prompt):
+- **`subject_prefix`** comes from a `(tone × gender)` lookup. `gender` is `"female"` (default) or `"male"`, set on `narrator_bubble.character.gender`.
+- **`tone_style_suffix`** is the existing per-tone styling (lighting, backdrop, attire).
+- **`universal_suffix`** is the common requirements appended to every seed prompt: `"photorealistic, sharp focus, looking directly at camera, natural smile, no text or logos visible, no other people, no props"`.
 
-- "photorealistic, sharp focus, looking directly at camera, natural smile, no text or logos visible, no other people, no props"
-- 1024 × 1024 output
+#### Gender control
 
-### Angle variants — `assets/characters/host-{angle}.png`
+Default is `female` per project direction. Override at invocation:
 
-Generated via `grok-imagine-image-quality` image-editing API. Source: the seed image. One call per angle.
+- "with female narrator" / "female host bubble" → `gender: "female"` (also default)
+- "with male narrator" / "male host bubble" → `gender: "male"`
+- Free-form override ("with a Black woman in her 50s with short silver hair") → captured as `narrator_bubble.character.seed_descriptor_override` and used verbatim as `subject_prefix`, skipping the `(tone × gender)` lookup.
 
-| angle file                          | edit prompt                                                                                |
-|-------------------------------------|--------------------------------------------------------------------------------------------|
-| `host-front.png`                    | (Copy of seed — no edit needed)                                                            |
-| `host-tql.png` (three-quarter-left) | "the same person from a three-quarter left view, identical facial features, same hair, same age, same outfit, same background, same lighting" |
-| `host-tqr.png` (three-quarter-right)| "the same person from a three-quarter right view, identical facial features..." (mirror)   |
-| `host-pl.png` (profile-left)        | "the same person from a left profile view, identical facial features..."                   |
-| `host-pr.png` (profile-right)       | "the same person from a right profile view, identical facial features..."                  |
+See `style-guide.md` for the full `(tone × gender)` subject-prefix table.
 
-The phrase "identical facial features, same hair, same age, same outfit" is critical — it's the strongest hint we can give the model to preserve identity.
+Output: 1024 × 1024 PNG.
+
+### Framing variants — `assets/characters/host-{framing}.png`
+
+Four framings, all at the same forward-facing pose. Three are generated via `grok-imagine-image-quality` image-editing API; the fourth (`medium`) is a direct copy of the seed.
+
+| framing file        | description                                       | edit prompt                                                                                                   |
+|---------------------|---------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| `host-medium.png`   | head + shoulders (= seed)                          | Copy of `host-seed.png` — no edit call needed                                                                  |
+| `host-wide.png`     | head + full shoulders + upper chest                | "the same person in a wider framing, showing head, full shoulders, and upper chest, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)" |
+| `host-close.png`    | head only, minimal shoulders                       | "the same person in a closer framing, head and minimal shoulders only, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)" |
+| `host-tight.png`    | face only, forehead to chin                        | "the same person in a tight close-up, face from forehead to chin only, identical facial features, same hair, same age, same outfit, same background, same lighting, same head pose, same camera angle (facing forward)" |
+
+Two phrases do the heavy lifting:
+
+- **"identical facial features, same hair, same age, same outfit"** — identity anchor (carried over from the rotation design)
+- **"same head pose, same camera angle (facing forward)"** — NEW pose anchor. Prevents the model from accidentally rotating the head during a zoom edit. The whole point of framings vs rotations is that the head never turns.
 
 ### Cache
 
-Cache key: `sha256(seed_prompt + tone)`. Store the 5 PNG files at `assets/characters/.cache/<key>/`. On re-run with the same prompt, copy from cache instead of re-generating.
+Cache key: `sha256(seed_prompt + tone + gender + seed_descriptor_override?)`. Store the 5 PNG files (seed + medium + wide + close + tight) at `assets/characters/.cache/<key>/`. On re-run with the same prompt + gender combination, copy from cache instead of re-generating.
 
 ## Identity-drift benchmark
 
-The biggest risk. xAI's image-editing API isn't documented as identity-preserving, so angle variants can drift visibly.
+Drift expectations are **much lower** with framings than with rotation angles. Rotations forced the model to predict unseen sides of the head; framings keep the same forward-facing pose and only change the crop. The remaining drift risk is mostly background extension at wider framings or unwanted detail synthesis at the tight close-up.
 
 After generating the 5 images, the skill presents them side-by-side and asks the user to confirm:
 
 ```
 [character-kit] Generated 5 character images:
-  1. assets/characters/host-seed.png (used as host-front.png)
-  2. assets/characters/host-tql.png (three-quarter-left)
-  3. assets/characters/host-tqr.png (three-quarter-right)
-  4. assets/characters/host-pl.png (profile-left)
-  5. assets/characters/host-pr.png (profile-right)
+  1. assets/characters/host-seed.png   (source for medium)
+  2. assets/characters/host-medium.png (= seed copy)
+  3. assets/characters/host-wide.png   (zoom out)
+  4. assets/characters/host-close.png  (zoom in)
+  5. assets/characters/host-tight.png  (face close-up)
 
 Do all 5 look like the same person? [y/regen/single]
 ```
 
-- **y** → mark `character_kit.identity_benchmark_passed: true`. Proceed with full angle rotation.
-- **regen** → regenerate variants with stronger prompts (append "exact same identity, photograph of the same person from a different angle"). Up to 3 regeneration cycles.
-- **single** → mark `character_kit.identity_benchmark_passed: false`. Override all `clips[].character_ref` to `"front"`. Use the seed image for every clip.
+- **y** → mark `character_kit.identity_benchmark_passed: true`. Proceed with full framing rotation.
+- **regen** → regenerate the 3 edited framings (wide / close / tight) with stronger anchors: append "exact same person, identical bone structure, identical hairline". Up to 3 regeneration cycles.
+- **single** → mark `character_kit.identity_benchmark_passed: false`. Override all `clips[].character_ref` to `"medium"`. Use the seed image (which is `host-medium.png`) for every clip.
 
-The skill can also present images via the existing `Read` tool returning PNGs to Claude for visual inspection, or by writing a small `assets/characters/benchmark.html` file that the user can open locally to see all five side-by-side.
+The skill presents the images either via Claude's `Read` tool (returns PNGs for visual inspection) or by writing a small `assets/characters/benchmark.html` file that the user can open locally to see all five side-by-side.
 
 ## Script chunking
 
@@ -164,29 +174,32 @@ Substitute `{{script_chunk}}` with the chunk's text verbatim (no quotes inside).
 
 Keep the full prompt (including the chunk) under 500 characters. If the chunk is too long, re-split with smaller granularity at the chunking step.
 
-## Angle rotation
+## Framing rotation
 
-To avoid the visual monotony of one constant angle:
+To avoid the visual monotony of one constant framing, cycle through medium, close, and wide. The `medium` framing is the anchor — return to it regularly.
 
-- Clip 0 (opener): `front` — direct address opens the video
-- Clip N-1 (closer): `front` — direct address closes the video
-- Clip 1: `three-quarter-left`
-- Clip 2: `three-quarter-right`
-- Clip 3: `front`
-- Clip 4: `three-quarter-left`
-- Clip 5: `three-quarter-right`
-- ...continue cycle: 3qL → 3qR → front → 3qL → 3qR → front → ...
+- Clip 0 (opener): `medium` — direct address at standard framing
+- Clip N-1 (closer): `medium` — symmetry with the opener
+- Clip 1: `close`
+- Clip 2: `medium`
+- Clip 3: `wide`
+- Clip 4: `medium`
+- Clip 5: `close`
+- Clip 6: `medium`
+- Clip 7: `wide`
+- ...continue cycle: close → medium → wide → medium → close → medium → wide → medium → ...
 
-Sparingly insert profiles (≤20% of all clips):
+Sparingly insert `tight` (≤15% of all clips):
 
-- Every ~5 clips, swap a `three-quarter-*` for `profile-*` if the profile angle hasn't been used recently
-- Profiles read more dramatically; use for emphasis moments (e.g. the chunk after a stat)
+- After a clip that lands an important stat or claim, swap the next `close` for `tight` to emphasize the host's reaction
+- `tight` reads more dramatic — the face fills the bubble — so reserve it for emphasis
 
 ### Hard constraints
 
-- **Never the same angle in two consecutive clips.**
-- **Profiles ≤ 20% of total clips.**
-- **First and last clips MUST be `front`** — opening and closing direct-address.
+- **Never the same framing in two consecutive clips.**
+- **`tight` ≤ 15% of total clips.**
+- **First and last clips MUST be `medium`** — opening and closing at standard framing.
+- **All clips face forward** — no rotation, only zoom variation.
 
 ## Composition wiring
 
@@ -263,18 +276,18 @@ For 10-min video (100 clips): ~3 hr.
 The skill prints structured progress through the wait:
 
 ```
-[character-kit] Generating seed image...
-[character-kit] Generating angle: three-quarter-left
-[character-kit] Generating angle: three-quarter-right
-[character-kit] Generating angle: profile-left
-[character-kit] Generating angle: profile-right
+[character-kit] Generating seed image (female / corporate)...
+[character-kit] Copying seed → host-medium.png
+[character-kit] Generating framing: wide
+[character-kit] Generating framing: close
+[character-kit] Generating framing: tight
 [character-kit] Done. 5 images at assets/characters/.
 
 [narrator-clip-resolver] Chunking SCRIPT.md... 40 chunks identified.
 [narrator-clip-resolver] Dispatching 40 clips (wave 1 of 5, concurrency 8)...
-[narrator-clip-resolver] bubble-0 (front, 6s): done (cached)
-[narrator-clip-resolver] bubble-1 (3q-left, 6s): polling (7m elapsed)
-[narrator-clip-resolver] bubble-2 (3q-right, 6s): polling (5m elapsed)
+[narrator-clip-resolver] bubble-0 (medium, 6s): done (cached)
+[narrator-clip-resolver] bubble-1 (close,  6s): polling (7m elapsed)
+[narrator-clip-resolver] bubble-2 (medium, 6s): polling (5m elapsed)
 ...
 [narrator-clip-resolver] Wave 1 complete (8/40). Starting wave 2...
 [narrator-clip-resolver] All 40 clips resolved in 49m 18s.
@@ -288,22 +301,24 @@ If pricing becomes published, add a per-render USD estimate computed from clip c
 
 ## Risks
 
-1. **Identity drift across angles.** The biggest visible risk. Mitigations: side-by-side benchmark, regeneration loop, single-angle fallback (see Identity-drift benchmark above).
-2. **Audio quality variance.** Grok's voice characteristics may differ between clips even with identical prompts. v1 accepts this; v2 could rerun outliers or use cross-fade at clip boundaries.
-3. **Cut artifacts at clip boundaries.** Every 6s there's a visual cut (potentially different angle) and an audio cut. The angle-rotation cadence intentionally aligns with the cuts to make them feel like editorial choices rather than glitches. Use crossfade transitions on each clip's entry: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)`.
-4. **Background drift.** Even with "background unchanged from source" in the prompt, the model may introduce subtle background variations. Acceptable since the bubble is circular-cropped and small.
+1. **Identity drift across framings.** Lower-risk than the previous rotation-based design (no unseen head sides to invent), but still possible. Mitigations: side-by-side benchmark, regeneration loop with stronger anchors, single-framing fallback to `medium` (= seed).
+2. **Audio quality variance.** Grok's voice characteristics may differ between clips even with identical prompts. v1 accepts this; v2 could rerun outliers or use cross-fade at clip boundaries. Voice gender is driven by the seed prompt's perceived gender (`gender: "female"` → "professional woman in her 30s" → Grok produces a female voice).
+3. **Cut artifacts at clip boundaries.** Every 6s there's a visual cut (potentially different framing) and an audio cut. The framing rotation cadence intentionally aligns with the cuts to make them feel like editorial choices (zoom in/out) rather than glitches. Use crossfade transitions on each clip's entry: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)`.
+4. **Background drift at wide framing.** A `wide` crop reveals more background than the seed. The model has to invent the additional background area, which can drift. The "same background unchanged from source" prompt anchor minimizes this.
 5. **Speech intelligibility.** Prompt-driven audio may have unusual cadence or pronunciation. Pre-render listen-through is recommended.
 6. **Bubble obscures content.** Bottom-right is the standard Loom position because it rarely overlaps key UI elements. For docs2video, narrative scenes have content centered, so bottom-right is safe. Code-walkthrough scenes may have code extending to the bottom-right — v1 accepts the occasional overlap; v2 can auto-reposition.
+7. **Gender voice mismatch.** If `gender: "female"` is requested but Grok produces a male voice (or vice versa), the prompt's gendered language wasn't strong enough. Regenerate seed with the `seed_descriptor_override` set to a more explicit gendered descriptor.
 
 ## Anti-patterns
 
 - ❌ Reusing `character_kit` across different doc projects without regeneration — characters should match the doc's tone; a corporate kit looks weird on a hype doc.
 - ❌ Requesting >50 clips in one render — wall-clock becomes punishing. Split into multiple shorter videos instead.
-- ❌ Manually editing `clips[].character_ref` to use angles not in `character_kit.angles` — composition will fail (no source image).
+- ❌ Manually editing `clips[].character_ref` to use framings not in `character_kit.framings` — composition will fail (no source image).
 - ❌ Setting `narrator_bubble: {}` without `character_kit` — schema validation rejects.
 - ❌ Removing `playsinline` from bubble video tags — required for Safari and for Hyperframes' seek behavior.
 - ❌ Adding `muted` to bubble video tags — removes the only audio in the video.
-- ❌ Mixing bubble and standalone `kind: "narrator"` scenes (the deprecated v3 design) — the bubble is the only narrator mechanic in this iteration.
+- ❌ Reverting to rotation-based angles (3qL, 3qR, profile) — the framing design replaces them entirely; mixing both is forbidden.
+- ❌ Setting `gender: "female"` and then a `seed_descriptor_override` describing a man — the override always wins; the `gender` field is ignored when the override is present.
 
 ---
 
