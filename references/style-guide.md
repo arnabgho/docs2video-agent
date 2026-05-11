@@ -112,59 +112,32 @@ Prism token → DESIGN.md mapping:
 
 Full integration in `references/code-walkthrough.md#palette-derivation`.
 
-## Narrator seed prompts (v1.2 — bubble character generation)
+## Narrator voice selection (v1.3 — TTS narration)
 
-For the narrator bubble overlay (step 6.6 character-kit), the seed character's full prompt is assembled from three pieces:
+When narration is enabled (`narrator_audio` populated on `scene-plan.json`), the agent picks an xAI TTS voice. Default per tone:
 
-```
-{subject_prefix}, {tone_style_suffix}, {universal_suffix}
-```
+| tone           | default `voice_id` | xAI description                       |
+|----------------|--------------------|---------------------------------------|
+| `corporate`    | `rex`              | confident, clear, professional        |
+| `tutorial`     | `ara`              | warm, friendly, conversational        |
+| `storytelling` | `ara`              | warm, friendly, conversational        |
+| `hype`         | `eve`              | energetic, upbeat                     |
 
-### `subject_prefix` — picked per `(tone, gender)`
+Other built-in voices:
 
-Default `gender: "female"`. Override at invocation with "with male narrator" / "with female narrator". For full control, use the `seed_descriptor_override` escape hatch (below).
+- `sal` — smooth, balanced, versatile (general-purpose)
+- `leo` — authoritative, strong (instructional / commanding)
 
-| tone           | female (default)                                | male                                            |
-|----------------|------------------------------------------------|------------------------------------------------|
-| `corporate`    | "professional woman in her 30s"                | "professional man in his 30s"                  |
-| `tutorial`     | "approachable woman engineer in her 30s"       | "approachable man engineer in his 30s"         |
-| `storytelling` | "warm, thoughtful woman presenter in her 30s"  | "warm, thoughtful man presenter in his 30s"    |
-| `hype`         | "high-energy woman presenter in her late 20s"  | "high-energy man presenter in his late 20s"    |
+### User overrides
 
-### `tone_style_suffix` — per tone
+- "with TTS voice <id>" → use `<id>` directly
+- "with male voice" → `rex` (or `leo` for "authoritative male")
+- "with female voice" → `ara` (warm) or `eve` (energetic)
+- "with custom voice <alphanumeric>" → cloned voice ID (assumes the user has already cloned via xAI console)
 
-| tone           | style suffix                                                                                |
-|----------------|---------------------------------------------------------------------------------------------|
-| `corporate`    | "neutral solid backdrop, soft studio lighting, head-and-shoulders framing, business-casual attire" |
-| `tutorial`     | "clean studio, head-and-shoulders framing, casual attire"                                   |
-| `storytelling` | "soft golden lighting, head-and-shoulders framing, comfortable attire"                      |
-| `hype`         | "bold solid backdrop, dynamic studio lighting, head-and-shoulders framing, sharp attire"    |
+xAI doesn't document voice gender officially — the mapping is best-effort based on voice names + character descriptions.
 
-### `universal_suffix` — appended to every seed prompt
-
-```
-photorealistic, sharp focus, looking directly at camera, natural smile,
-no text or logos visible, no other people, no props
-```
-
-### `seed_descriptor_override` (escape hatch)
-
-When the user supplies a free-form descriptor (e.g. "a Black woman in her 50s with short silver hair"), it replaces the `(tone × gender)` `subject_prefix` entirely. The seed prompt becomes:
-
-```
-{seed_descriptor_override}, {tone_style_suffix}, {universal_suffix}
-```
-
-The `gender` field is ignored when `seed_descriptor_override` is set — the override always wins.
-
-### Output requirements
-
-- 1024 × 1024 PNG
-- Single person
-- Solid background (allows framing edits to extend the background cleanly at the `wide` framing)
-- Direct gaze (the medium shot anchors all framing variants — wide / close / tight)
-
-Full character-kit flow in `references/narrator.md#character-kit-generation`. Image-editing prompts for the 3 framing variants in `references/grok-imagine.md#image-editing-character-kit--v12`.
+Full integration in `references/narrator.md`.
 
 ## B-roll prompt prefixes (v1.1)
 

@@ -177,6 +177,20 @@ The agent may flag up to **2** scenes with `accent_visual.kind === "broll"`. Con
 
 For each B-roll scene, write a `prompt` per the per-tone prefix in `references/style-guide.md#b-roll-prompt-prefixes`. The broll-resolver step (6.5) generates the clip later.
 
+### Narrator audio (v1.3 — opt-in)
+
+If the user asked for narration ("with narration" / "with voiceover" / "narrated"), populate the top-level `narrator_audio` field on `scene-plan.json`:
+
+```json
+"narrator_audio": {
+  "voice_id": "rex",       // default from tone — see voice selection in references/style-guide.md
+  "language": "en",
+  "asset_path": null       // populated by step 6.6
+}
+```
+
+The narrator-tts-resolver step (6.6) generates the MP3 later. SCRIPT.md is the spoken content.
+
 Schema in `references/scene-schema.md#scene-planjson`.
 
 ## 6.5 Broll-resolver (NEW in v1.1)
@@ -203,70 +217,53 @@ Only runs if any scene in `scene-plan.json` has `accent_visual.kind === "broll"`
 
 Full integration detail in `references/grok-imagine.md`.
 
-## 6.6 Character-kit (NEW in v1.2 — narrator bubble only)
+## 6.6 Narrator TTS resolver (v1.3 — replaces v1.2 bubble character-kit + narrator-clip-resolver)
 
-Only runs if `scene-plan.json#narrator_bubble` is populated. Skip otherwise.
+Only runs if `scene-plan.json#narrator_audio` is populated. Skip otherwise.
 
-1. **Check env.** `XAI_API_KEY` must be set. Fail loudly if not: "Narrator bubble requested but XAI_API_KEY is not set."
-2. **Resolve subject prefix** for the seed prompt:
-   - If `narrator_bubble.character.seed_descriptor_override` is set, use it verbatim as `subject_prefix`.
-   - Else look up `subject_prefix` in `references/style-guide.md#narrator-seed-prompts` by `(tone, gender)`. `gender` defaults to `"female"` if not specified.
-3. **Assemble seed prompt**: `{subject_prefix}, {tone_style_suffix}, {universal_suffix}`. The latter two come from `references/style-guide.md`.
-4. **Check cache.** `cache_key = sha256(seed_prompt + tone + gender + seed_descriptor_override?)`. If `assets/characters/.cache/<key>/` exists with all 5 PNGs (seed + medium + wide + close + tight), copy them to `assets/characters/host-*.png` and skip generation.
-5. **Generate seed image** via xAI image generation (`POST /v1/images/generations`, model `grok-imagine-image-quality`). Output 1024×1024. Save to `assets/characters/host-seed.png` AND `assets/characters/host-medium.png` (medium = seed copy, no edit call needed).
-6. **Generate 3 framing variants** via `grok-imagine-image-quality` image-editing API. For each framing (`wide`, `close`, `tight`), POST to `/v1/images/edits` with the seed as `image` and the framing prompt from `references/grok-imagine.md#image-editing-character-kit--v12`. Save to `assets/characters/host-{framing}.png`. Concurrency 3 (one per framing).
-7. **Identity-drift benchmark.** Present the 5 PNGs side-by-side (seed, medium, wide, close, tight) to the user. Either:
-   - Read all 5 via Claude's `Read` tool (returns image content for visual inspection); ask user to confirm consistency
-   - Write `assets/characters/benchmark.html` showing all 5 in a grid; ask the user to open it
-   The user replies `y` / `regen` / `single`. Drift expectations are much lower than the prior rotation design — framings only need different crops of the same forward-facing pose.
-8. **If `regen`** (up to 3 cycles): regenerate the 3 framing variants with stronger anchors ("exact same person, identical bone structure, identical hairline" appended to each framing prompt).
-9. **If `single`** OR benchmark fails after 3 regen cycles: set `narrator_bubble.character_kit.identity_benchmark_passed: false` and override all `narrator_bubble.clips[].character_ref` to `"medium"`. Use `host-medium.png` (= seed) for every bubble clip.
-10. **On accept** (`y`): set `identity_benchmark_passed: true`. Write the cache. Continue.
-
-See `references/narrator.md#character-kit-generation` and `references/narrator.md#identity-drift-benchmark`.
-
-## 6.7 Narrator-clip-resolver (NEW in v1.2 — narrator bubble only)
-
-Only runs if `scene-plan.json#narrator_bubble.clips[]` is populated. Skip otherwise.
-
-1. **Chunk SCRIPT.md.** Strip section H3 markers, frontmatter, and inline emphasis tags (`<brand>`, `<num>`, `<cap>`, `<cta>`). Tokenize into sentences. Greedy-chunk to ≤14 words per chunk at sentence boundaries; single sentences >14 words allowed up to 18; split at commas if longer. Number of chunks = `ceil(total_seconds / 6)`. Pad or truncate the script to fit.
-2. **Assign framings** via the rotation pattern in `references/narrator.md#framing-rotation`:
-   - Clip 0: `medium` (opener)
-   - Clip N-1: `medium` (closer)
-   - Middle: cycle `close` → `medium` → `wide` → `medium` (return to `medium` regularly)
-   - Sparingly insert `tight` (≤15% of total) for emphasis moments
-   - Never the same framing in two consecutive clips
-   If `identity_benchmark_passed: false`, override all to `"medium"`.
-3. **Populate `clips[]`** with `{ id, start_s, duration_s: 6, script, character_ref, asset_path: null }` for each chunk.
-4. **Check cache.** Per clip: `cache_key = sha256(prompt + image_hash + duration + aspect + resolution)`. Cache hits → copy MP4 from `assets/grok/.cache/<key>.mp4` to `assets/grok/bubble-<i>.mp4`, skip dispatch.
-5. **Dispatch remaining clips.** For each non-cached clip, POST to `https://api.x.ai/v1/videos/generations`:
+1. **Check env.** `XAI_API_KEY` must be set. Fail loudly if not: "Narration requested but XAI_API_KEY is not set."
+2. **Resolve voice_id.** From the user invocation if explicit; otherwise from the tone-mapped default in `references/style-guide.md#narrator-voice-selection`:
+   - corporate → `rex`
+   - tutorial → `ara`
+   - storytelling → `ara`
+   - hype → `eve`
+3. **Read SCRIPT.md** and strip:
+   - Section H3 markers (`### Why we built this` → just the body)
+   - Frontmatter
+   - Inline emphasis tags (`<brand>X</brand>` → `X`, same for `<num>`, `<cap>`, `<cta>`)
+4. **Validate length.** Stripped text MUST be ≤ 15,000 chars. For 3–5 min videos (typical 2,500–4,500 chars) this is fine. For long-form 10+ min videos: chunk at sentence boundaries into ≤ 15,000-char chunks, dispatch one TTS call per chunk, then concatenate via FFmpeg (`ffmpeg -i "concat:chunk-0.mp3|chunk-1.mp3" -c copy assets/narration/full.mp3`).
+5. **Check cache.** `cache_key = sha256(stripped_text + voice_id + language + output_format)`. If `assets/narration/.cache/<key>.mp3` exists, copy to `assets/narration/full.mp3` and skip the API call.
+6. **Dispatch.** `POST https://api.x.ai/v1/tts`:
    ```json
    {
-     "model": "grok-imagine-video",
-     "prompt": "The same person from the source image, framed head and shoulders, speaking naturally with measured cadence and professional delivery. Subtle head movement, natural blink, lips moving in sync with: \"<script chunk>\". Static camera, soft studio lighting matching the source, neutral solid background unchanged from source. No text on screen. No props. No other people.",
-     "image": "<base64 or URL of character_kit.framings[character_ref]>",
-     "duration": 6,
-     "aspect_ratio": "16:9",
-     "resolution": "720p"
+     "text": "<stripped SCRIPT.md narration>",
+     "voice_id": "rex",
+     "language": "en",
+     "output_format": {
+       "codec": "mp3",
+       "sample_rate": 24000,
+       "bit_rate": 128000
+     }
    }
    ```
-   Concurrency cap: **8** (vs B-roll's 2 — many more clips here).
-6. **Poll** each request every 30s until `status: "done"`. Per-clip timeout 15 min. Total wall-clock soft milestone 90 min — log but don't fail.
-7. **Download** MP4s to `assets/grok/bubble-<i>.mp4`. URLs are temporary.
-8. **Patch** `narrator_bubble.clips[].asset_path` with local paths.
+   Synchronous; response body is the raw MP3 bytes (~2–5s for 500 words).
+7. **Save** the response body to `assets/narration/full.mp3`.
+8. **Patch** `narrator_audio.asset_path` in `scene-plan.json` with the local path.
 
 **Failure modes:**
 
-| failure                              | branch                                                                              |
-|--------------------------------------|-------------------------------------------------------------------------------------|
-| `XAI_API_KEY` unset                  | Fail loudly before any API call                                                      |
-| `status: "failed"` / `"expired"`     | Demote that clip to a placeholder (static front image for 6s, silence)              |
-| Network timeout                      | Demote clip to placeholder; continue                                                 |
-| Wall-clock soft milestone (90 min)   | Log info message, continue                                                           |
-| SCRIPT.md too short for `total_seconds` | Pad script with repeated closing thought OR shorten `total_seconds` (warn user)  |
-| Clip download fails after `done`     | Retry up to 3 times; then demote to placeholder                                      |
+| failure                                   | branch                                                                              |
+|-------------------------------------------|-------------------------------------------------------------------------------------|
+| `XAI_API_KEY` unset                       | Fail loudly before the API call                                                      |
+| Stripped script > 15,000 chars            | Chunk + concat via FFmpeg (one TTS call per chunk)                                  |
+| HTTP 4xx (bad voice_id, malformed body)   | Fail loudly with the API error; user fixes voice_id and re-runs                     |
+| HTTP 5xx                                  | Retry up to 3 times with 30s backoff; then fail loudly                              |
+| Network timeout                           | Fail loudly; user can re-run                                                         |
+| MP3 duration ≠ `total_seconds`             | Accept (Hyperframes truncates or pads with silence). v2 captions will surface drift |
 
-Full integration in `references/narrator.md` and `references/grok-imagine.md`.
+Wall-clock for the full step: < 10 seconds (vs ~60 min for the deprecated v1.2 bubble pipeline).
+
+Full integration in `references/narrator.md`.
 
 ## 7. Scaffold
 
@@ -292,7 +289,7 @@ The composition step renders three scene cases plus an optional overlay:
 - **Narrative scene** (`kind === "narrative"`, default): text + GSAP entrances per `references/composition.md`.
 - **B-roll scene** (`accent_visual.kind === "broll"` with `asset_path` populated): full-frame video clip with darkening overlay and text on the dark band. Layout in `references/composition.md#b-roll-layout`.
 - **Code-walkthrough scene** (`kind === "code-walkthrough"`): Prism.js syntax-highlighted code with reveal/highlight/diff per `references/code-walkthrough.md`.
-- **Narrator bubble overlay** (top-level `narrator_bubble` populated): added as a sibling to the main composition root, on its own track (track-index 10) at high z-index. Each `clips[]` entry becomes a `<video>` element scheduled by `data-start` / `data-duration`. **Bubble `<video>` elements are NOT `muted`** — they're the audio source. See `references/composition.md#narrator-bubble-overlay` and `references/narrator.md`.
+- **Narrator audio track** (top-level `narrator_audio` populated): a single `<audio>` element added as a sibling to the main composition root, on its own track (track-index 11), spanning `data-start="0"` to `data-duration="<total_seconds>"`. No `muted` attribute — narration must be audible. See `references/composition.md#narrator-audio-track` and `references/narrator.md`.
 
 ## 9. Verification
 
@@ -356,9 +353,11 @@ If `--strict` or `--strict-all` are appropriate, add them after lint passes clea
 | Unsupported code language                    | Ask the user to pick a supported language for that block, or skip the walkthrough               |
 | Code-walkthrough scene with `code === null`  | Validation error; populate `code` or change `kind` to `narrative`                                |
 | More than 4 code-walkthrough scenes           | Soft cap warning; agent reviews whether all are needed; tutorial-heavy docs may keep all          |
-| Narrator bubble enabled, `XAI_API_KEY` unset | Fail loudly in step 6.6 before any image gen                                                       |
-| Narrator bubble identity-drift benchmark fails after 3 regens | Fall back to single-angle (all `clips[].character_ref = "front"`); `identity_benchmark_passed: false` |
+| Narrator audio enabled, `XAI_API_KEY` unset | Fail loudly in step 6.6 (narrator-tts-resolver) before the TTS call                                |
+| Narrator script > 15,000 chars per TTS call | Chunk at sentence boundaries, dispatch one TTS call per chunk, FFmpeg concat into `full.mp3`        |
+| TTS returns 4xx (bad voice_id)              | Fail loudly with the API error; user fixes voice_id and re-runs                                     |
+| TTS returns 5xx                             | Retry 3× with 30s backoff; then fail loudly                                                          |
 | Narrator clip fails (status `failed`/`expired`) | Demote to placeholder (static front image for 6s, silence); render proceeds                         |
 | Bubble wall-clock soft milestone (90 min)     | Log info message, continue (budget not an issue)                                                  |
 | SCRIPT.md too short for `total_seconds`        | Pad script with repeated closing thought OR shorten `total_seconds`; warn user                    |
-| User accidentally requests both `mode: narrator` (deprecated design) and bubble | Use bubble only; narrator-as-scene-kind was rejected in this design |
+| Legacy `narrator_bubble` field present from older runs | Ignore it; v1.3 uses `narrator_audio` only |

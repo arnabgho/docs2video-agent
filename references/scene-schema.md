@@ -100,61 +100,39 @@ The machine-readable scene plan. Composition step reads this to author HTML.
       "notes": null
     }
   ],
-  "narrator_bubble": null
+  "narrator_audio": null
 }
 ```
 
-### `narrator_bubble` (v1.2 — opt-in)
+### `narrator_audio` (v1.3 — opt-in)
 
-When the user requests the Loom-style overlay, `narrator_bubble` is populated. Otherwise `null`.
+When the user requests narration ("with narration", "with voiceover", "narrated", etc.), `narrator_audio` is populated. Otherwise `null`. A single xAI TTS call produces one MP3 covering the full video duration.
 
 ```json
 {
-  "position": "bottom-right" | "bottom-left" | "top-right" | "top-left",
-  "diameter_px": 320,
-  "character": {
-    "gender": "female" | "male",
-    "seed_descriptor_override": null | "string (free-form descriptor; replaces tone × gender default)"
-  },
-  "character_kit": {
-    "seed": "./assets/characters/host-seed.png",
-    "framings": {
-      "medium": "./assets/characters/host-medium.png",
-      "wide": "./assets/characters/host-wide.png",
-      "close": "./assets/characters/host-close.png",
-      "tight": "./assets/characters/host-tight.png"
-    },
-    "identity_benchmark_passed": true | false
-  },
-  "clips": [
-    {
-      "id": "bubble-0",
-      "start_s": 0,
-      "duration_s": 6,
-      "script": "14-word chunk of SCRIPT.md narration",
-      "character_ref": "medium" | "wide" | "close" | "tight",
-      "asset_path": null | "./assets/grok/bubble-0.mp4"
-    }
-  ]
+  "voice_id": "eve" | "ara" | "rex" | "sal" | "leo" | "<custom voice id>",
+  "language": "en",
+  "asset_path": null | "./assets/narration/full.mp3"
 }
 ```
 
-#### Constraints (validated at step 6.7)
+#### Constraints (validated at step 6.6 — narrator-tts-resolver)
 
-- `character.gender` defaults to `"female"` if not specified
-- `character.seed_descriptor_override` when non-null wins over `gender` for the seed prompt's `subject_prefix`
-- `character_kit.framings` keys ∈ {medium, wide, close, tight}
-- `medium = seed` (the seed image is copied to `host-medium.png` — no image-edit call for medium)
-- If `identity_benchmark_passed: false`, ALL `clips[].character_ref` MUST be `"medium"`
-- `clips[]` is non-empty; `clips[i].start_s = i * 6`; every `duration_s` is `6`
-- Sum of `clips[].duration_s` equals `total_seconds` ± 1
-- First clip `character_ref === "medium"`; last clip `character_ref === "medium"`
-- No two consecutive clips share the same `character_ref`
-- `tight` count ≤ 15% of `clips.length`
-- Each `clips[i].script` is the spoken chunk for that 6-second slot
-- `clips[i].asset_path` is `null` until the narrator-clip-resolver step downloads the generated MP4
+- `voice_id` MUST be one of the 5 built-in voices (case-insensitive) OR a known custom cloned voice ID
+- `language` defaults to `"en"`; BCP-47 codes accepted; `"auto"` detects from text
+- `asset_path` is `null` until the narrator-tts-resolver step downloads the MP3
+- The stripped SCRIPT.md text (sans H3 markers and emphasis tags) MUST fit in 15,000 chars per TTS call; longer scripts get chunked and concatenated via FFmpeg
 
-Full design in `references/narrator.md`. v1.2 schema is forward-compatible with future additions (per-scene bubble suppression, alternate diameters, etc.).
+Default voice picked from doc tone:
+
+| tone           | default `voice_id` |
+|----------------|--------------------|
+| `corporate`    | `rex`              |
+| `tutorial`     | `ara`              |
+| `storytelling` | `ara`              |
+| `hype`         | `eve`              |
+
+Full design in `references/narrator.md`. The v1.2 `narrator_bubble` field (and its `character_kit`, framings, clips array) is removed entirely in v1.3 — there is no visual host any more.
 
 Constraints:
 
@@ -226,9 +204,9 @@ Two shapes: `broll` (active in v1.1, AI-generated via Grok Imagine) and `narrato
 
 See `references/grok-imagine.md` for the API integration, prompt strategy, and ≤2-cap enforcement layers.
 
-### `narrator` (deprecated — superseded by `narrator_bubble` top-level field)
+### `narrator` (deprecated — superseded by `narrator_audio` top-level field)
 
-The original per-scene `accent_visual.kind === "narrator"` design has been replaced by the **top-level `narrator_bubble` overlay** (v1.2). Narrator no longer lives at the scene level. See the `narrator_bubble` section below for the active shape.
+The original per-scene `accent_visual.kind === "narrator"` design (briefly replaced by a `narrator_bubble` overlay in v1.2) is fully retired. Narration in v1.3 is a top-level `narrator_audio` field producing a single TTS MP3. See `narrator_audio` above and `references/narrator.md`.
 
 Composition step accepts but ignores any legacy `accent_visual.kind === "narrator"` values in case older scene-plans are recycled.
 
@@ -246,9 +224,9 @@ The pipeline reserves these paths in every project so v2/v3 have stable homes:
 ├── index.html
 ├── compositions/                 # optional sub-comps
 ├── assets/
-│   ├── audio/                    # v2: TTS narration WAVs
-│   ├── grok/                     # v3: downloaded Grok clips
-│   └── characters/               # v3: character_kit images
+│   ├── grok/                     # B-roll: downloaded Grok video clips (≤2 per render)
+│   └── narration/                # v1.3: TTS narrator audio
+│       └── full.mp3
 └── out/
     └── <slug>.mp4
 ```

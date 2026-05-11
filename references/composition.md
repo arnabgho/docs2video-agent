@@ -168,7 +168,7 @@ Implement transitions on the **next** scene's entrance, not the current scene's 
 
 - **Deterministic.** No `Math.random()`, `Date.now()`, no infinite repeats (`repeat: -1`). Seeded PRNG if needed.
 - **GSAP visual properties only.** Animate `opacity`/`autoAlpha`, `x`/`y`, `scale`, `rotation`, `color`, `backgroundColor`, `borderRadius`, transforms. Do NOT animate `visibility` or `display`, do NOT call `video.play()` or `audio.play()`.
-- **Video tags must be `muted playsinline`.** Audio is always a separate `<audio>` element on its own track. **Exception**: narrator bubble overlay `<video>` elements (v1.2) are `playsinline` but NOT `muted` — they carry the bubble audio. All other videos remain muted.
+- **Video tags must be `muted playsinline`.** Audio is always a separate `<audio>` element on its own track. The narrator audio track (v1.3) is one such `<audio>` element — not a video — so the muted-video rule applies cleanly: all videos remain muted; only the narrator `<audio>` carries sound.
 - **No generic colors or fonts.** Pull palette and type from `DESIGN.md`. `#333`, `#3b82f6`, Roboto, Arial, Helvetica are banned.
 - **Layout before animation.** Hero-frame CSS first, then `gsap.from()`. Never the inverse.
 
@@ -262,9 +262,9 @@ Do NOT animate the video element itself. Hyperframes handles its playback determ
 
 Full B-roll integration (when it triggers, prompt strategy, ≤2 cap) in `references/grok-imagine.md`.
 
-## Narrator bubble overlay (v1.2)
+## Narrator audio track (v1.3)
 
-Opt-in Loom-style circular PiP of a synthesized host. The bubble is a **top-level overlay**, not a per-scene field — it lives as a sibling to the main composition root and runs for the full video duration.
+Opt-in voice-over narration via xAI Text-to-Speech. A single `<audio>` element added as a sibling to the main composition root, playing one continuous MP3 over the entire video duration. No visual host — narration is audio-only.
 
 ### Structure
 
@@ -275,68 +275,30 @@ Opt-in Loom-style circular PiP of a synthesized host. The bubble is a **top-leve
     <!-- scenes here -->
   </div>
 
-  <!-- Narrator bubble overlay -->
-  <div class="narrator-bubble">
-    <video data-start="0"   data-duration="6" data-track-index="10"
-           src="assets/grok/bubble-0.mp4" playsinline></video>
-    <video data-start="6"   data-duration="6" data-track-index="10"
-           src="assets/grok/bubble-1.mp4" playsinline></video>
-    <video data-start="12"  data-duration="6" data-track-index="10"
-           src="assets/grok/bubble-2.mp4" playsinline></video>
-    <!-- one per clip ... -->
-  </div>
+  <!-- Narrator audio track -->
+  <audio
+    data-start="0"
+    data-duration="240"
+    data-track-index="11"
+    src="assets/narration/full.mp3"
+    data-volume="1.0"
+  ></audio>
 
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
   <script src="timeline.js"></script>
 </body>
 ```
 
-### CSS
-
-```css
-.narrator-bubble {
-  position: absolute;
-  bottom: 80px;
-  right: 80px;
-  width: 320px;
-  height: 320px;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 4px solid var(--design-accent);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-  z-index: 10;
-}
-.narrator-bubble video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  /* IMPORTANT: NOT muted — bubble audio is the only audio in the video */
-}
-```
-
-### Position alternatives
-
-`narrator_bubble.position` controls which corner. Just swap the corresponding CSS:
-
-```css
-/* bottom-left */  bottom: 80px; left: 80px;
-/* top-right   */  top:    80px; right: 80px;
-/* top-left    */  top:    80px; left: 80px;
-```
-
 ### Rules
 
-- Bubble `<video>` elements are `playsinline` but **NOT** `muted` — they're the only audio source in the final video
-- All other videos in the composition (B-roll, etc.) remain `muted` per the standard rule
-- Track-index `10` keeps bubble clips on their own Hyperframes track (separated from scene-level video clips on tracks 0–2)
-- z-index 10 on `.narrator-bubble` keeps the bubble visually on top of every scene
-- Crossfade each bubble clip's entry to soften the 6s cuts: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)`
-- Bubble runs for the full `total_seconds`; sum of `narrator_bubble.clips[].duration_s` must equal `total_seconds` (±1)
-- `data-start` for each clip is cumulative — clip 0 starts at 0, clip 1 at 6, clip 2 at 12, etc.
+- The `<audio>` element is **not `muted`** — narrator audio is the only audio source in the final video. (Audio elements aren't covered by the muted-video rule; that rule only governs `<video>` tags. No exception is needed.)
+- All `<video>` elements (including B-roll) remain `muted` per the standard rule.
+- `data-start="0"` and `data-duration="<total_seconds>"` span the full video; the MP3's actual length may be slightly different — Hyperframes truncates or pads with silence at the end.
+- `data-track-index="11"` keeps narrator audio on its own track. Other tracks: B-roll videos on 0, scene content on 1–2, code on 3.
+- `data-volume="1.0"` is the default; lower to balance against future background music (v2).
+- Single track only — one MP3 covers the whole video. No per-scene narrator audio.
 
-Full design in `references/narrator.md`.
+Full design (TTS API integration, voice selection, caching, long-form chunking) in `references/narrator.md`.
 
 ## Code walkthrough scenes (v1.1)
 

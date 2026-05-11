@@ -182,11 +182,11 @@ Cache key collision — the broll-resolver caches by `sha256(prompt + duration +
 - Disambiguate prompts (add scene-specific subject words)
 - Or clear cache: `rm -rf assets/grok/.cache/`
 
-## Narrator bubble issues
+## Narrator TTS issues (v1.3)
 
-### `XAI_API_KEY not set` when bubble was requested
+### `XAI_API_KEY not set` when narration was requested
 
-Step 6.6 fails loudly before any API call. Fix:
+The narrator-tts-resolver (step 6.6) fails loudly before any API call. Fix:
 
 ```bash
 export XAI_API_KEY=xai-...
@@ -194,78 +194,67 @@ export XAI_API_KEY=xai-...
 
 Add to your shell rc to persist. Re-invoke the skill.
 
-### Identity-drift benchmark fails repeatedly
+### `401 Unauthorized` from the TTS endpoint
 
-Symptom: the 5 character images don't look like the same person, even after 2–3 regeneration cycles.
+Same root causes as B-roll: verify the key, confirm video / audio capabilities are enabled on the account. Check the xAI console.
 
-Options:
+### TTS returns `400 Bad Request` with "invalid voice_id"
 
-1. **Accept single-framing fallback.** Reply `single` at the prompt; the skill uses `host-medium.png` (= seed) for every clip. Less visual variety; identity guaranteed.
-2. **Hand-tune the seed prompt.** Edit `assets/characters/host-seed.png` manually (or supply your own photo), then re-run starting from step 6.6 with cache invalidated (`rm -rf assets/characters/.cache/`).
-3. **Tighten the framing prompts.** Edit `references/grok-imagine.md#identity--and-pose-preserving-prompts` to add stronger "identical" anchors. Then regenerate.
+The `voice_id` is misspelled or not one of the 5 built-ins. Valid: `eve`, `ara`, `rex`, `sal`, `leo`. Case-insensitive. Custom voice IDs must be alphanumeric and previously cloned via the xAI console.
 
-### Bubble clip generates but has no audio
+### TTS returns `400 Bad Request` with "text too long"
 
-This shouldn't happen if Grok Imagine outputs audio as expected. If `ffprobe assets/grok/bubble-N.mp4` shows no audio stream:
+The stripped script exceeds 15,000 chars. Two fixes:
 
-- Confirm xAI service status (degraded service can return silent video)
-- Re-dispatch the specific clip with the same prompt — sometimes audio renders inconsistently
-- If all clips are silent, file a support ticket with xAI; the docs don't currently mention audio output
-- As a temporary workaround, the user could run a TTS pass externally (Kokoro / ElevenLabs) and mux audio onto the silent bubble clips with `ffmpeg -i bubble-N.mp4 -i narration.wav -c:v copy -c:a aac out.mp4`
+1. **Chunk + concat.** Split SCRIPT.md (stripped) at sentence boundaries into ≤ 15k-char chunks, dispatch one TTS call per chunk, concatenate with FFmpeg:
+   ```bash
+   ffmpeg -i "concat:chunk-0.mp3|chunk-1.mp3|chunk-2.mp3" -c copy assets/narration/full.mp3
+   ```
+2. **Shorten `total_seconds`.** A 3-min video shouldn't approach the 15k limit; if it does, the script is wordy. Tighten it.
 
-### Bubble mouth movement doesn't match spoken words
+### Generated MP3 sounds different from expected gender
 
-Prompt-driven lipsync is approximate. Mitigations:
+xAI doesn't document voice gender officially. If `voice_id: "eve"` produces a male voice (or vice versa), switch:
 
-- Use shorter chunks (10 words instead of 14) so each clip has tighter prompt control
-- Add "lips clearly forming each word" to the per-clip prompt (already in the canonical template)
-- Accept the imperfection — the 6s cuts and framing rotation are designed to hide it (zoom in/out cuts feel like editorial choices)
+- Try `ara` (warm, often female-sounding) instead of `eve` (energetic)
+- Try `leo` (authoritative, often male-sounding) instead of `rex` (professional)
+- Clone a custom voice with a reference sample for precise control (handled outside this skill, via xAI console)
 
-### Bubble video plays without audio in preview / render
+### MP3 duration is much shorter / longer than `total_seconds`
 
-Confirm `<video>` tags in the bubble do NOT have `muted` set. This is the most common cause — copy-paste from B-roll patterns leaves `muted` on the bubble.
+TTS pace varies. ±5% is normal. Hyperframes accepts the mismatch (truncates excess audio, pads short audio with silence). For tighter sync:
 
-```html
-<!-- WRONG: bubble is silent -->
-<video data-start="0" data-duration="6" src="bubble-0.mp4" muted playsinline></video>
+- Adjust SCRIPT.md word count to match expected duration (≈140 wpm)
+- Or run Whisper transcription post-TTS to get word-level timestamps (v2 work)
 
-<!-- RIGHT: bubble has audio -->
-<video data-start="0" data-duration="6" src="bubble-0.mp4" playsinline></video>
-```
+### Narration cuts out before the video ends
 
-### Audio is choppy at every 6 seconds
+The MP3 finished playback before `total_seconds`. Either the script was too short or the voice ran fast. Fix by either:
 
-Each clip is independent, so clip boundaries can produce audio cuts. Mitigations:
+- Extending the script (add more sentences, ideally before the last scene)
+- Shortening `scene-plan.json#total_seconds` to match the actual narration length
+- Or accept the trailing silence — sometimes a quiet outro is intentional
 
-- Chunk SCRIPT.md at sentence boundaries (not mid-sentence) so each clip ends on a natural pause
-- Crossfade clip entries with GSAP: `tl.from('video[src*="bubble-N"]', { autoAlpha: 0, duration: 0.3 }, start_s)` — softens the visual cut; audio cut is shorter than the crossfade
-- v2 will add audio crossfade via WebAudio API or `<audio>` element overlap
+### Narration runs past the video end
 
-### Concurrent API requests hit rate limits
+The MP3 is longer than `total_seconds` — Hyperframes truncates and the last sentences get cut. Fix:
 
-Symptom: some clips return `429 Too Many Requests` or fail with "rate limit exceeded".
+- Shorten the script
+- Or extend `total_seconds` (and pad scenes accordingly)
 
-xAI rate limits aren't documented publicly. Mitigations:
+### TTS endpoint timeouts / 5xx errors
 
-- Lower the concurrency cap in step 6.7 from 8 to 4 (edit `references/pipeline.md` instance and rerun)
-- Pace dispatch — wait 30s between waves
-- File a support ticket to request higher limits
+Retry up to 3 times with 30s backoff (handled by the resolver). If still failing, check xAI status. Worst case: render without narration by removing `narrator_audio` from `scene-plan.json`.
 
-### Bubble obscures key content in the main scene
+### Wall-clock observed >30 seconds for a single TTS call
 
-Default bubble position (bottom-right) may overlap with B-roll text-overlay bands or code-walkthrough scenes' bottom edge.
+That's unusual — typical is 2–5 seconds. Likely causes:
 
-Mitigations (manual, v1):
+- Long text near the 15k char limit
+- xAI side load spike — try again later
+- Network latency
 
-- Change `narrator_bubble.position` to a different corner (top-right is often best for code-heavy videos)
-- Edit the bubble CSS in `index.html` to use a smaller `width` / `height` (e.g. 280px)
-- Move the bubble container further from the edge (e.g. `bottom: 120px; right: 120px;`)
-
-Automatic per-scene repositioning is deferred to v2.
-
-### Wall-clock exceeds 90 minutes
-
-Logged as a soft milestone; the skill continues. For 5-min+ videos at concurrency 8, total can exceed 2 hours. No fix needed — the user said budget isn't an issue. If wall-clock becomes a constraint, lower target `total_seconds` or split into shorter videos.
+If consistently slow, switch to the streaming WebSocket endpoint (out of scope for v1.3).
 
 ## Prism / code-walkthrough issues
 

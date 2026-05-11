@@ -13,9 +13,9 @@ out/
 *.webm
 node_modules/
 
-# v3 reserved paths (any AI-generated assets shouldn't be committed)
-assets/grok/
-assets/characters/
+# Generated assets — never commit
+assets/grok/         # B-roll text-to-video clips
+assets/narration/    # TTS narration MP3 (v1.3)
 
 # Logs
 *.log
